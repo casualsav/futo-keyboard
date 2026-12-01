@@ -10,6 +10,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.futo.inputmethod.latin.settings.Settings
 import org.futo.inputmethod.latin.uix.utils.CorrectionBook
+import org.futo.inputmethod.latin.uix.utils.MyFixes
 import org.futo.inputmethod.latin.uix.utils.VoiceCommit
 import org.futo.inputmethod.latin.uix.utils.VoiceEditDiff
 import java.io.File
@@ -24,6 +25,9 @@ import java.io.File
  */
 object VoiceEditTracker {
     const val FILE_NAME = "voice_edit_learning.tsv"
+
+    /** The fixes the user wrote themselves; kept in the app's private storage too. */
+    const val MY_FIXES_FILE_NAME = "voice_my_fixes.tsv"
 
     /** Characters of the field read around the voice text, at the start and while following it. */
     const val CONTEXT_CHARS = 400
@@ -41,6 +45,7 @@ object VoiceEditTracker {
     /** Guards [book]: the glossary is built off the main thread. */
     private val lock = Any()
     private var book: CorrectionBook? = null
+    private var myFixes: MyFixes? = null
     private var pending: Pending? = null
     private var readJob: Job? = null
 
@@ -65,23 +70,69 @@ object VoiceEditTracker {
 
     private fun save(context: Context, scope: CoroutineScope) {
         val text = synchronized(lock) { book(context).serialize() }
-        val f = file(context)
+        write(file(context), text, scope)
+    }
+
+    private fun write(f: File, text: String, scope: CoroutineScope) {
         scope.launch(Dispatchers.IO) {
-            try {
-                val tmp = File(f.parentFile, "$FILE_NAME.tmp")
-                tmp.writeText(text)
-                tmp.renameTo(f)
-            } catch (_: Exception) { }
+            synchronized(f.path.intern()) {
+                try {
+                    val tmp = File(f.parentFile, "${f.name}.tmp")
+                    tmp.writeText(text)
+                    tmp.renameTo(f)
+                } catch (_: Exception) { }
+            }
         }
     }
 
-    /** New voice text with the learned fixes applied. */
-    fun applyLearned(context: Context, text: String): String =
-        if (isEnabled(context)) synchronized(lock) { book(context).apply(text) } else text
+    private fun myFixesFile(context: Context) = File(context.filesDir, MY_FIXES_FILE_NAME)
 
-    /** Words from the learned fixes, most used first, for the glossary hint. */
-    fun learnedWords(context: Context): List<String> =
-        if (isEnabled(context)) synchronized(lock) { book(context).learnedWords() } else emptyList()
+    private fun myFixesLocked(context: Context): MyFixes = myFixes ?: run {
+        val loaded = try {
+            if (!context.isDirectBootUnlocked) return MyFixes()
+            val f = myFixesFile(context)
+            if (f.exists()) MyFixes.parse(f.readText()) else MyFixes()
+        } catch (e: Exception) {
+            MyFixes()
+        }
+        myFixes = loaded
+        loaded
+    }
+
+    /** The fixes the user wrote themselves. */
+    fun myFixes(context: Context): MyFixes = synchronized(lock) { myFixesLocked(context) }
+
+    fun setMyFixes(context: Context, scope: CoroutineScope, fixes: MyFixes) {
+        synchronized(lock) { myFixes = fixes }
+        write(myFixesFile(context), fixes.serialize(), scope)
+    }
+
+    /**
+     * New voice text, as Whisper wrote it, with the user's own fixes and the learned fixes
+     * applied. Called before spoken punctuation is turned into marks, so a fix to "comma" works.
+     */
+    fun applyFixes(context: Context, text: String, spokenPunctuation: Boolean): String =
+        synchronized(lock) {
+            val own = myFixesLocked(context).apply(text, spokenPunctuation)
+            if (isEnabled(context)) book(context).apply(own, spokenPunctuation) else own
+        }
+
+    /** Words from the user's own fixes and the learned fixes, for the glossary hint. */
+    fun learnedWords(context: Context): List<String> = synchronized(lock) {
+        val own = myFixesLocked(context).glossaryWords()
+        val learned = if (isEnabled(context)) book(context).learnedWords() else emptyList()
+        (own + learned).distinct()
+    }
+
+    /** Every learned fix, for the settings page. */
+    fun learnedFixes(context: Context): List<CorrectionBook.LearnedFix> =
+        synchronized(lock) { book(context).learnedFixes() }
+
+    /** Forgets one learned fix. */
+    fun removeLearned(context: Context, scope: CoroutineScope, heard: String, correction: String) {
+        synchronized(lock) { book(context).remove(heard, correction) }
+        save(context, scope)
+    }
 
     /**
      * Voice text [text] was just typed. [before] and [after] are the field's text around the

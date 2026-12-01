@@ -1,6 +1,7 @@
 package org.futo.inputmethod.latin.uix.utils
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -150,5 +151,86 @@ class VoiceEditLearningTest {
         val book = CorrectionBook.parse("F\tonly two\nH\tx\t1\nK\ta\t2\nnonsense\n")
         assertEquals(0, book.learnedFixCount)
         assertEquals(0 to 0, book.editRate())
+    }
+
+    // Punctuation, grouping by correction, and the user's own fixes
+
+    @Test
+    fun aMisheardWordReplacedWithACommaIsLearned() {
+        val outcome = VoiceEditDiff.compare("hello Donald how are you", "hello, how are you")!!
+        assertEquals(listOf("Donald" to ","), outcome.fixes)
+    }
+
+    @Test
+    fun aRemovedWordWithNoMarkAddedIsStillNotLearned() {
+        val outcome = VoiceEditDiff.compare("hello um how are you", "hello how are you")!!
+        assertTrue(outcome.fixes.isEmpty())
+    }
+
+    @Test
+    fun aCommaFixIsTypedAsTheSpokenWordBeforeMarksAreAdded() {
+        val book = CorrectionBook()
+        repeat(2) { book.learn(VoiceEditDiff.compare("hello Donald how are you", "hello, how are you")!!) }
+        val raw = book.apply("Hello Donald how are you", spokenPunctuation = true)
+        assertEquals("Hello comma how are you", raw)
+        assertEquals("Hello, how are you", SpokenPunctuation.apply(raw))
+        assertEquals("Hello, how are you", book.apply("Hello Donald how are you", spokenPunctuation = false))
+    }
+
+    @Test
+    fun differentMishearingsOfTheSameWordAddUp() {
+        val book = CorrectionBook()
+        book.learn(VoiceEditDiff.compare("hello Donald how are you", "hello, how are you")!!)
+        assertTrue(book.activeFixes().isEmpty())
+        book.learn(VoiceEditDiff.compare("thanks Donna see you", "thanks, see you")!!)
+        assertEquals(mapOf("donald" to ",", "donna" to ","), book.activeFixes())
+    }
+
+    @Test
+    fun anEverydayWordIsNotFixedFromOneEdit() {
+        val book = CorrectionBook()
+        book.learn(VoiceEditDiff.compare("hello Donald how are you", "hello, how are you")!!)
+        book.learn(VoiceEditDiff.compare("we come back now", "we, back now")!!)
+        assertEquals(mapOf("donald" to ","), book.activeFixes())
+    }
+
+    @Test
+    fun learnedFixesCanBeListedAndRemoved() {
+        val book = CorrectionBook()
+        book.learn(VoiceEditDiff.compare("hello Donald how are you", "hello, how are you")!!)
+        book.learn(VoiceEditDiff.compare("thanks Donna see you", "thanks, see you")!!)
+        val list = book.learnedFixes()
+        assertEquals(2, list.size)
+        assertTrue(list.all { it.active && it.correction == "," && it.times == 1 })
+        book.remove("Donald", ",")
+        assertEquals(listOf("donna"), book.learnedFixes().map { it.heard })
+        assertFalse(book.learnedFixes().first().active)
+    }
+
+    @Test
+    fun myFixesHoldSeveralMishearingsAndWorkAtOnce() {
+        val fixes = MyFixes().with(MyFixes.Fix(MyFixes.normalizeCorrection("Comma"),
+            MyFixes.splitHeard("Donald, Donna,  karma")))
+        assertEquals(",", fixes.fixes.single().correction)
+        val raw = fixes.apply("I said Donna then karma", spokenPunctuation = true)
+        assertEquals("I said, then,", SpokenPunctuation.apply(raw))
+        val names = MyFixes().with(MyFixes.Fix("Camilla", listOf("Kamala", "camel a")))
+        assertEquals("meet Camilla and Camilla", names.apply("meet kamala and Camel  a"))
+    }
+
+    @Test
+    fun myFixesSurviveSavingAndCanBeRemoved() {
+        val fixes = MyFixes().with(MyFixes.Fix(",", listOf("Donald", "Donna")))
+            .with(MyFixes.Fix("Camilla", listOf("Kamala")))
+        val back = MyFixes.parse(fixes.serialize())
+        assertEquals(fixes.fixes, back.fixes)
+        assertEquals(listOf("Camilla"), back.without(",").fixes.map { it.correction })
+        assertEquals(listOf("Camilla"), back.glossaryWords())
+    }
+
+    @Test
+    fun aWordInsideAnotherWordIsLeftAlone() {
+        val fixes = MyFixes().with(MyFixes.Fix(",", listOf("Don")))
+        assertEquals("Donald comma", fixes.apply("Donald Don", spokenPunctuation = true))
     }
 }

@@ -1,5 +1,7 @@
 package org.futo.inputmethod.latin.uix.utils
 
+import org.futo.voiceinput.shared.live.LiveSegmenter
+
 /**
  * Learning from the edits the user makes to voice-typed text, so the same mistake isn't typed
  * twice. Everything here stays on the phone: the edits and the fixes learned from them live only
@@ -12,7 +14,11 @@ package org.futo.inputmethod.latin.uix.utils
  *    the typed and the final words and pulls out each small fix, such as "Kamala" -> "Camilla".
  * 4. [CorrectionBook] counts the fixes. A fix made at least twice, and more often than the same
  *    words were left alone, is applied to new voice text from then on, and its words join the
- *    glossary hint so Whisper itself starts to hear them.
+ *    glossary hint so Whisper itself starts to hear them. Whisper rarely mishears a word the same
+ *    way twice, so fixes are also counted by what they were corrected to: once a word has been
+ *    typed in by hand twice, every mishearing it replaced counts (but never a common word).
+ *    Replacing a misheard word with a punctuation mark ("Donald" -> ",") is learned too.
+ * 5. [MyFixes] holds the fixes the user wrote themselves, applied from the start.
  *
  * Pure Kotlin, no Android types, so it is unit-tested on the JVM.
  */
@@ -44,10 +50,18 @@ object VoiceEditDiff {
 
     private val WORD = Regex("""[\p{L}\p{N}][\p{L}\p{N}'’\-]*""")
 
-    data class Token(val raw: String, val key: String)
+    data class Token(val raw: String, val key: String, val start: Int = 0, val end: Int = 0)
 
     fun tokens(text: String): List<Token> =
-        WORD.findAll(text).map { Token(it.value, it.value.lowercase()) }.toList()
+        WORD.findAll(text).map { Token(it.value, it.value.lowercase(), it.range.first, it.range.last + 1) }.toList()
+
+    private const val MARKS = ".,;:!?"
+
+    /** The one kind of mark [edited] has more of than [typed], or null (none, or several). */
+    private fun addedMark(typed: String, edited: String): String? {
+        val added = MARKS.filter { m -> edited.count { it == m } > typed.count { it == m } }
+        return if (added.length == 1) added else null
+    }
 
     /**
      * The part of [snapshot] (the field's text around the cursor now) that stands where
@@ -106,7 +120,22 @@ object VoiceEditDiff {
                 return
             }
             changed += aLen
-            if (bLen == 0) return // A removed word isn't learned: it may have become punctuation.
+            if (bLen == 0) {
+                // A removed word that became a punctuation mark is a fix ("Donald" -> ","): the
+                // user said a mark and Whisper heard a word. Any other removed word isn't learned.
+                if (aLen <= MAX_FIX_WORDS && (interior || trailing)) {
+                    val typedGap = typed.substring(
+                        if (aFrom > 0) a[aFrom - 1].end else 0,
+                        if (aTo < a.size) a[aTo].start else typed.length)
+                    val editedGap = edited.substring(
+                        if (bFrom > 0) b[bFrom - 1].end else 0,
+                        if (bTo < b.size) b[bTo].start else edited.length)
+                    addedMark(typedGap, editedGap)?.let { mark ->
+                        fixes.add(a.subList(aFrom, aTo).joinToString(" ") { it.raw } to mark)
+                    }
+                }
+                return
+            }
             if (trailing && bLen > aLen) bLen = aLen // The rest is likely the user typing on.
             if (aLen <= MAX_FIX_WORDS && bLen <= MAX_FIX_WORDS) {
                 val from = a.subList(aFrom, aTo).joinToString(" ") { it.raw }
@@ -246,31 +275,66 @@ class CorrectionBook {
         prune()
     }
 
+    /** Times each correction was typed in by hand, whatever it replaced (lowercase key). */
+    private fun timesByTarget(): Map<String, Int> {
+        val out = HashMap<String, Int>()
+        for (targets in fixes.values) for ((to, n) in targets) out.merge(key(to), n, Int::plus)
+        return out
+    }
+
+    private fun isActive(from: String, to: String, times: Int, byTarget: Map<String, Int>): Boolean {
+        val keptTimes = kept[from] ?: 0
+        if (times >= MIN_TIMES && times > keptTimes) return true
+        // Grouped by correction: Whisper hears "comma" as "Donald" once and "Donna" the next
+        // time. Once the same correction was made twice, each word it replaced counts, unless
+        // that word was later left alone or is an everyday word.
+        if (times < 1 || keptTimes > 0) return false
+        if ((byTarget[key(to)] ?: 0) < MIN_TIMES) return false
+        return from.split(' ').any { it.isNotEmpty() && it !in LiveSegmenter.COMMON_WORDS }
+    }
+
     /** Typed phrase (lowercase) -> the correction applied to it. */
     fun activeFixes(): Map<String, String> {
+        val byTarget = timesByTarget()
         val out = HashMap<String, String>()
         for ((from, targets) in fixes) {
             val best = targets.maxByOrNull { it.value } ?: continue
-            if (best.value >= MIN_TIMES && best.value > (kept[from] ?: 0)) out[from] = best.key
+            if (isActive(from, best.key, best.value, byTarget)) out[from] = best.key
         }
         return out
     }
 
-    /** Applies the learned fixes to new voice text, longest phrases first, whole words only. */
-    fun apply(text: String): String {
+    /** One learned fix, for the settings page. */
+    data class LearnedFix(val heard: String, val correction: String, val times: Int, val active: Boolean)
+
+    /** Every fix seen so far, grouped by correction, most made first. */
+    fun learnedFixes(): List<LearnedFix> {
+        val byTarget = timesByTarget()
+        val out = ArrayList<LearnedFix>()
+        for ((from, targets) in fixes) for ((to, n) in targets) {
+            val best = targets.maxByOrNull { it.value }?.key
+            out.add(LearnedFix(from, to, n, to == best && isActive(from, to, n, byTarget)))
+        }
+        return out.sortedWith(compareByDescending<LearnedFix> { byTarget[key(it.correction)] ?: 0 }
+            .thenBy { key(it.correction) }.thenByDescending { it.times })
+    }
+
+    /** Forgets one learned fix. */
+    fun remove(heard: String, correction: String) {
+        fixes[key(heard)]?.remove(correction)
+        prune()
+    }
+
+    /**
+     * Applies the learned fixes to new voice text, longest phrases first, whole words only. Runs
+     * before spoken punctuation is turned into marks; see [FixText].
+     */
+    fun apply(text: String, spokenPunctuation: Boolean = false): String {
         val active = activeFixes()
         if (active.isEmpty()) return text
         var out = text
         for ((from, to) in active.entries.sortedByDescending { it.key.length }) {
-            val words = from.split(' ').filter { it.isNotEmpty() }
-            if (words.isEmpty()) continue
-            val pattern = Regex(
-                "(?<![\\p{L}\\p{N}'’\\-])" +
-                    words.joinToString("\\s+") { Regex.escape(it) } +
-                    "(?![\\p{L}\\p{N}'’\\-])",
-                RegexOption.IGNORE_CASE,
-            )
-            out = pattern.replace(out) { m -> matchCase(m.value, to) }
+            out = FixText.replace(out, from, to, spokenPunctuation)
         }
         return out
     }
@@ -281,7 +345,7 @@ class CorrectionBook {
         val counts = HashMap<String, Int>()
         for ((from, to) in active) {
             val n = fixes[from]?.get(to) ?: 0
-            for (w in to.split(' ')) if (w.isNotBlank()) counts.merge(w, n, ::maxOf)
+            for (w in to.split(' ')) if (w.any { it.isLetterOrDigit() }) counts.merge(w, n, ::maxOf)
         }
         return counts.entries.sortedByDescending { it.value }.map { it.key }.take(MAX_GLOSSARY_WORDS)
     }
@@ -308,11 +372,108 @@ class CorrectionBook {
         drop.forEach { fixes.remove(it); kept.remove(it) }
     }
 
-    /** [to] as learned, but capitalized when the typed words were and [to] is all lowercase. */
+}
+
+/** Replaces misheard words in new voice text. */
+object FixText {
+    private const val MARKS = ".,;:!?"
+
+    /**
+     * [text] with each whole-word [from] (any case, words separated by any space) replaced with
+     * [to]. A punctuation target goes in as its spoken word when [spokenPunctuation] is on (the
+     * text is about to have spoken words turned into marks, which drops marks already there), and
+     * as the mark itself, right after the word before it, otherwise.
+     */
+    fun replace(text: String, from: String, to: String, spokenPunctuation: Boolean): String {
+        val words = from.split(Regex("""\s+""")).filter { it.isNotEmpty() }
+        if (words.isEmpty() || to.isBlank()) return text
+        val core = words.joinToString("\\s+") { Regex.escape(it) }
+        val isMark = to.length == 1 && to[0] in MARKS
+        val spoken = if (isMark && spokenPunctuation) SpokenPunctuation.wordFor(to) else null
+        val pattern = Regex(
+            (if (isMark && spoken == null) "\\s*" else "") +
+                "(?<![\\p{L}\\p{N}'’\\-])" + core + "(?![\\p{L}\\p{N}'’\\-])",
+            RegexOption.IGNORE_CASE,
+        )
+        return pattern.replace(text) { m ->
+            when {
+                spoken != null -> spoken
+                isMark -> to
+                else -> matchCase(m.value, to)
+            }
+        }
+    }
+
+    /** [to], but capitalized when the typed words were and [to] is all lowercase. */
     private fun matchCase(typed: String, to: String): String =
         if (typed.firstOrNull()?.isUpperCase() == true && to == to.lowercase()) {
             to.replaceFirstChar { it.uppercaseChar() }
         } else {
             to
         }
+}
+
+/**
+ * Fixes the user wrote themselves: a word to type, and the ways Whisper mishears it ("comma":
+ * "Donald", "Donna", "karma"). Applied to all new voice text, from the first time.
+ */
+class MyFixes(val fixes: List<Fix> = emptyList()) {
+    data class Fix(val correction: String, val heard: List<String>)
+
+    companion object {
+        /** A target written as a spoken mark ("comma") is kept as the mark (","). */
+        fun normalizeCorrection(text: String): String {
+            val t = text.trim().replace(Regex("""\s+"""), " ")
+            return SpokenPunctuation.markFor(t) ?: t
+        }
+
+        /** The misheard words from what the user typed: separated by commas or new lines. */
+        fun splitHeard(text: String): List<String> =
+            text.split(',', ';', '\n').map { it.trim().replace(Regex("""\s+"""), " ") }
+                .filter { it.isNotEmpty() && it.length <= 60 }.distinctBy { it.lowercase() }
+
+        fun parse(text: String): MyFixes = MyFixes(text.lineSequence().mapNotNull { line ->
+            val f = line.split('\t')
+            if (f.size >= 3 && f[0] == "M" && f[1].isNotBlank()) {
+                Fix(f[1], f.drop(2).filter { it.isNotBlank() })
+            } else null
+        }.filter { it.heard.isNotEmpty() }.toList())
+
+        private fun clean(s: String) = s.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ').trim()
+    }
+
+    fun serialize(): String = buildString {
+        for (fix in fixes) {
+            append("M\t").append(clean(fix.correction))
+            for (h in fix.heard) append('\t').append(clean(h))
+            append('\n')
+        }
+    }
+
+    /** Puts [fix] in place of the one for the same correction, or adds it; empty heard removes it. */
+    fun with(fix: Fix, replacing: String? = null): MyFixes {
+        val drop = setOfNotNull(fix.correction.lowercase(), replacing?.lowercase())
+        val rest = fixes.filter { it.correction.lowercase() !in drop }
+        return MyFixes(if (fix.heard.isEmpty()) rest else rest + fix)
+    }
+
+    fun without(correction: String): MyFixes =
+        MyFixes(fixes.filter { !it.correction.equals(correction, ignoreCase = true) })
+
+    /** [text] with every misheard word replaced, longest first. */
+    fun apply(text: String, spokenPunctuation: Boolean = false): String {
+        if (fixes.isEmpty()) return text
+        var out = text
+        val pairs = fixes.flatMap { fix -> fix.heard.map { it to fix.correction } }
+            .sortedByDescending { it.first.length }
+        for ((heard, to) in pairs) {
+            if (heard.equals(to, ignoreCase = true)) continue
+            out = FixText.replace(out, heard, to, spokenPunctuation)
+        }
+        return out
+    }
+
+    /** The words to hint to Whisper so it hears them right more often (marks are hinted already). */
+    fun glossaryWords(): List<String> = fixes.map { it.correction }
+        .filter { !(it.length == 1 && it[0] in ".,;:!?") }
 }

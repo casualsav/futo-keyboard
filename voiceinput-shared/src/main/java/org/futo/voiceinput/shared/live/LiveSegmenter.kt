@@ -99,7 +99,7 @@ class LiveSegmenter(private val convert: (String) -> String) {
          * they're lowercased; any other word keeps Whisper's capital, so a name ("Sal") or a
          * place stays capitalised.
          */
-        private val COMMON_WORDS = setOf(
+        val COMMON_WORDS = setOf(
             "a", "about", "above", "actually", "after", "again", "against", "all", "almost",
             "already", "also", "although", "always", "am", "an", "and", "another", "any",
             "anybody", "anyone", "anything", "anyway", "are", "around", "as", "ask", "asked", "at",
