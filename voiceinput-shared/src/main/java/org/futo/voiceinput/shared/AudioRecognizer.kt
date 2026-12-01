@@ -83,8 +83,9 @@ private fun getRecordingDeviceKind(type: Int): String {
 }
 
 // Auto-stop ends the recording after this many 30 ms VAD frames of silence once speech was heard:
-// 50 frames is about one and a half seconds (upstream waits 66, about two).
-private const val AUTO_STOP_SILENCE_FRAMES = 50
+// 66 frames is about two seconds, as upstream. (Live builds 7 to 9 waited 50, about one and a
+// half, which cut people off when they paused to think.)
+private const val AUTO_STOP_SILENCE_FRAMES = 66
 
 // When auto-stop ends the recording, the silence that triggered it is cut off before
 // transcribing, keeping this much after the last speech. Whisper's encoder time grows with the
