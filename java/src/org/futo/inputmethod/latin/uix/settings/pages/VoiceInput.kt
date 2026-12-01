@@ -1,12 +1,6 @@
 package org.futo.inputmethod.latin.uix.settings.pages
 
 import android.view.inputmethod.InputMethodManager
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
@@ -30,6 +24,7 @@ import org.futo.inputmethod.latin.uix.LIVE_VOICE_TYPING
 import org.futo.inputmethod.latin.uix.SUPPRESS_MIC_NOISE
 import org.futo.inputmethod.latin.uix.BUZZ_WHEN_LISTENING
 import org.futo.inputmethod.latin.uix.VoiceEditTracker
+import org.futo.inputmethod.latin.uix.LocalNavController
 import org.futo.inputmethod.latin.uix.settings.DropDownPickerSettingItem
 import org.futo.inputmethod.latin.uix.settings.NavigationItemStyle
 import org.futo.inputmethod.latin.uix.settings.SettingItem
@@ -235,8 +230,9 @@ val VoiceInputMenu = UserSettingsMenu(
 @Composable
 private fun LearnedVoiceFixesItem() {
     val context = LocalContext.current
-    var summary by remember { mutableStateOf(VoiceEditTracker.summary(context)) }
-    var confirmForget by remember { mutableStateOf(false) }
+    val navController = LocalNavController.current
+    // Read again each time the page is shown, so it's current after visiting the fixes page.
+    val summary = remember(navController?.currentBackStackEntry) { VoiceEditTracker.summary(context) }
 
     val (fixes, changedWords, words, inputs) = summary
     SettingItem(
@@ -251,26 +247,6 @@ private fun LearnedVoiceFixesItem() {
                 inputs
             )
         },
-        onClick = { confirmForget = true }
+        onClick = { navController?.navigate("voiceFixes") }
     ) { }
-
-    if (confirmForget) {
-        AlertDialog(
-            onDismissRequest = { confirmForget = false },
-            title = { Text(stringResource(R.string.voice_input_settings_learned_fixes_forget_title)) },
-            text = { Text(stringResource(R.string.voice_input_settings_learned_fixes_forget_text)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    VoiceEditTracker.forget(context)
-                    summary = VoiceEditTracker.summary(context)
-                    confirmForget = false
-                }) { Text(stringResource(R.string.voice_input_settings_learned_fixes_forget)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmForget = false }) {
-                    Text(stringResource(R.string.voice_input_settings_learned_fixes_keep))
-                }
-            }
-        )
-    }
 }

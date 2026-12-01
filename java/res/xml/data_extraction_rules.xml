@@ -5,5 +5,7 @@
     <cloud-backup>
         <exclude domain="file" path="voice_edit_learning.tsv" />
         <exclude domain="file" path="voice_edit_learning.tsv.tmp" />
+        <exclude domain="file" path="voice_my_fixes.tsv" />
+        <exclude domain="file" path="voice_my_fixes.tsv.tmp" />
     </cloud-backup>
 </data-extraction-rules>

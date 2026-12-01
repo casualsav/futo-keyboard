@@ -31,6 +31,21 @@ object SpokenPunctuation {
     )
     private val MARK_BY_WORDS = SPOKEN.associate { (words, mark) -> words to mark }
 
+    /** The mark a spoken word stands for ("comma" -> ","), or null. */
+    fun markFor(words: String): String? =
+        MARK_BY_WORDS[words.trim().lowercase().split(Regex("""\s+""")).joinToString(" ")]
+
+    /** The word to say for a mark ("," -> "comma"), or null when it isn't one. */
+    fun wordFor(mark: String): String? = when (mark.trim()) {
+        "," -> "comma"
+        "." -> "period"
+        "?" -> "question mark"
+        "!" -> "exclamation mark"
+        ";" -> "semicolon"
+        ":" -> "colon"
+        else -> null
+    }
+
     /** A sentence end the model wrote, and the word after it. */
     private val MODEL_SENTENCE_END_RE = Regex("""[.!?…]+["”»]*\s+(\S+)""")
 

@@ -142,10 +142,12 @@ private class VoiceInputActionWindow(
     private var liveCommitted = ""
     private var liveDisplay = ""
 
+    // Live voice typing applies the fixes as each piece comes in (see loadSettings), so the
+    // preview already shows them; otherwise they're applied here, before spoken punctuation.
     private fun sanitizeForInput(text: String): String =
-        VoiceEditTracker.applyLearned(context,
-            ModelOutputSanitizer.sanitize(text, startContext, spokenPunctuationOnly,
-                alreadyConverted = liveTyping))
+        ModelOutputSanitizer.sanitize(
+            if (liveTyping) text else VoiceEditTracker.applyFixes(context, text, spokenPunctuationOnly),
+            startContext, spokenPunctuationOnly, alreadyConverted = liveTyping)
     private fun loadSettings(): RecognizerViewSettings {
         val enableSound = context.getSetting(ENABLE_SOUND)
         val verboseFeedback = false//context.getSetting(VERBOSE_PROGRESS)
@@ -184,7 +186,10 @@ private class VoiceInputActionWindow(
                 suppressNoise = context.getSetting(SUPPRESS_MIC_NOISE)
             ),
             liveTranscription = if (liveTyping) LiveTranscriptionSettings(
-                convert = { if (spokenPunctuationOnly) SpokenPunctuation.apply(it) else it }
+                convert = {
+                    val fixed = VoiceEditTracker.applyFixes(context, it, spokenPunctuationOnly)
+                    if (spokenPunctuationOnly) SpokenPunctuation.apply(fixed) else fixed
+                }
             ) else null
         )
     }
@@ -195,8 +200,8 @@ private class VoiceInputActionWindow(
         } else {
             emptyList()
         }
-        // Words from fixes learned from the user's own edits come first: they're the words
-        // Whisper has been getting wrong.
+        // Words from the user's own fixes and those learned from their edits come first: they're
+        // the words Whisper has been getting wrong.
         val learnedWords = VoiceEditTracker.learnedWords(context)
         return VoiceGlossary.select(
             dictionaryWords = learnedWords + dictionaryWords,
