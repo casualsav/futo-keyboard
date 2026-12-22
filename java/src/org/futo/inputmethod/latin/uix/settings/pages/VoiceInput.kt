@@ -231,7 +231,7 @@ val VoiceInputMenu = UserSettingsMenu(
 private fun LearnedVoiceFixesItem() {
     val context = LocalContext.current
     val navController = LocalNavController.current
-    // Read again each time the page is shown, so it's current after visiting the fixes page.
+    // Keyed on the back stack, so it is read again after a visit to the fixes page.
     val summary = remember(navController?.currentBackStackEntry) { VoiceEditTracker.summary(context) }
 
     val (fixes, changedWords, words, inputs) = summary

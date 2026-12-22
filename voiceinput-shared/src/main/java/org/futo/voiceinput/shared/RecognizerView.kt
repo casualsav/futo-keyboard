@@ -69,14 +69,11 @@ interface RecognizerViewListener {
 
     fun partialResult(result: String)
 
-    /** Live voice typing; see [AudioRecognizerListener.liveText]. */
-    fun liveText(committed: String, display: String) {}
+    fun liveText(display: String) {}
 
-    /** The mic is giving real audio, so speech from now on is caught. */
     fun listening() {}
     fun micTaken() {}
 
-    /** The recording ended on its own (the user didn't tap to stop). */
     fun stoppedListening() {}
 
     // Return true if a permission modal was shown, otherwise return false
@@ -197,8 +194,8 @@ class RecognizerView(
         }
 
 
-        override fun liveText(committed: String, display: String) {
-            listener.liveText(committed, display)
+        override fun liveText(display: String) {
+            listener.liveText(display)
         }
 
         override fun micTaken() {
@@ -285,7 +282,6 @@ class RecognizerView(
         recognizer.start()
     }
 
-    /** Sets the glossary after recording has started, so building it doesn't delay the mic. */
     fun setGlossary(glossary: List<String>) {
         recognizer.setGlossary(glossary)
     }

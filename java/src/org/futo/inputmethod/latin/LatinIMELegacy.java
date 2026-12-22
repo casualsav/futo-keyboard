@@ -881,7 +881,6 @@ public class LatinIMELegacy implements KeyboardActionListener,
         if(primaryCode == Constants.CODE_DELETE && repeatCount > 1) {
             if(!getActiveIME().hasMoreTextToDelete()) return;
         }
-        // The mic buzzes once it is listening; skip the press buzz so there is only one.
         if(VoiceInputPressFeedback.skipPressBuzzForCode(getLatinIME(), primaryCode)) return;
         hapticAndAudioFeedback(primaryCode, repeatCount);
     }

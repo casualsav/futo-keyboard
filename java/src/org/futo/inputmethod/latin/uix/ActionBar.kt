@@ -190,8 +190,6 @@ val OldStyleActionsBar = SettingsKey(
     false
 )
 
-// Live build: an always-there clipboard button takes the place of the arrow that opens the
-// actions row. Long-press it to open or close the actions row.
 val ClipboardInsteadOfActionsArrow = SettingsKey(
     booleanPreferencesKey("clipboard_instead_of_actions_arrow"),
     true

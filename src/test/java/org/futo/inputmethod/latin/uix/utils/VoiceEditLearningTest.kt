@@ -8,8 +8,6 @@ import org.junit.Test
 
 class VoiceEditLearningTest {
 
-    // Finding the voice text again
-
     @Test
     fun findsTheEditedTextBetweenItsNeighbours() {
         val commit = VoiceCommit("meet kamala at noon", before = "Hi team, ", after = " Thanks")
@@ -29,8 +27,6 @@ class VoiceEditLearningTest {
         assertNull(VoiceEditDiff.locate(commit, ""))
         assertNull(VoiceEditDiff.locate(commit, "something else entirely"))
     }
-
-    // Comparing typed and edited words
 
     @Test
     fun aReplacedWordIsAFix() {
@@ -94,8 +90,6 @@ class VoiceEditLearningTest {
         assertNull(VoiceEditDiff.compare("hello there", "goodbye"))
     }
 
-    // Learning and applying fixes
-
     private fun outcome(typed: String, edited: String) = VoiceEditDiff.compare(typed, edited)!!
 
     @Test
@@ -152,8 +146,6 @@ class VoiceEditLearningTest {
         assertEquals(0, book.learnedFixCount)
         assertEquals(0 to 0, book.editRate())
     }
-
-    // Punctuation, grouping by correction, and the user's own fixes
 
     @Test
     fun aMisheardWordReplacedWithACommaIsLearned() {

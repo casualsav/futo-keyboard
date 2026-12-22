@@ -3,12 +3,9 @@ package org.futo.voiceinput.shared.live
 import kotlin.math.sqrt
 
 /**
- * A second opinion on whether a 30 ms frame holds the user's voice, from its loudness against
- * the background. The WebRTC VAD in its most aggressive mode can call soft or noise-filtered
- * speech silence, and auto-stop then ends the recording while the user is still talking. A frame
- * counts as voice here when it is clearly louder than the background level, which follows the
- * quietest recent frames: it drops at once to a quieter frame and rises only slowly, so steady
- * noise like a fan or a café becomes the background and speech stands out above it.
+ * The WebRTC VAD in its most aggressive mode can call soft or noise-filtered speech silence. This
+ * hears a voice in any frame clearly louder than the background, which drops at once and rises
+ * slowly, so steady noise like a fan becomes part of it.
  */
 class VoiceEnergy(
     private val ratio: Float = 3.0f,

@@ -284,8 +284,7 @@ android {
     productFlavors {
         unstable {
             dimension "buildType"
-            // The live-typing test build (the "live" branch) is a separate app, so it installs
-            // beside the personal-N builds without touching them.
+            // A separate app, so it installs beside the personal-N builds.
             applicationIdSuffix ".live"
             versionNameSuffix "-unstable"
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Publishes a "personal-N" GitHub release with one APK attached, like the earlier hand-made ones.
+"""Publishes a "personal-N" GitHub release with one APK attached.
 
-With RELEASE_PREFIX=live it publishes "live-N" instead (the live voice typing test app), as a
-pre-release that is never marked as the latest release.
+With RELEASE_PREFIX=live it publishes "live-N" instead, as a pre-release that is never marked as
+the latest release.
 
 Usage:
   publish-release.py next-number            prints N, one more than the highest personal-N tag

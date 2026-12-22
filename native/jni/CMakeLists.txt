@@ -96,9 +96,8 @@ endfunction()
 
 add_latinime("")
 
-# The same library using the dot-product and half-float instructions that arm64 phones have had
-# since about 2018, which make voice typing about a third cheaper to run. JniUtils loads it when
-# the CPU has them, and the plain library otherwise.
+# Dot-product and half-float instructions, in arm64 phones since about 2018, make voice typing about
+# a third cheaper to run. JniUtils loads this library when the CPU has them.
 if(NOT EXT_BUILD AND ANDROID_ABI STREQUAL "arm64-v8a")
     add_latinime("_v82" -march=armv8.2-a+dotprod+fp16)
 endif()

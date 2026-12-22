@@ -84,48 +84,34 @@ private fun getRecordingDeviceKind(type: Int): String {
     }
 }
 
-// Auto-stop ends the recording after this many 30 ms VAD frames of silence once speech was heard:
-// 66 frames is about two seconds, as upstream. (Live builds 7 to 9 waited 50, about one and a
-// half, which cut people off when they paused to think.)
+// In 30 ms VAD frames: about two seconds. One and a half cuts people off when they pause to think.
 private const val AUTO_STOP_SILENCE_FRAMES = 66
 
-// When auto-stop ends the recording, the silence that triggered it is cut off before
-// transcribing, keeping this much after the last speech. Whisper's encoder time grows with the
-// audio's length, so this saves about a second of work on every dictation, and trailing silence
-// is where Whisper tends to invent words like "you" or "thank you".
+// The rest of the silence is cut before transcribing: Whisper's encoder time grows with the audio's
+// length, and in trailing silence it tends to invent words like "thank you".
 private const val SILENCE_KEPT_AFTER_SPEECH_SAMPLES = 16000 / 2
 
-// Live voice typing (see LiveSegmenter): a piece of the recording is transcribed at each pause
-// of about a third of a second (12 VAD frames) while the user keeps talking. A piece needs at
-// least a second of audio. One that has grown to 15 seconds without a spoken mark is kept whole,
-// so no audio is transcribed over and over. The final piece after the user stops is skipped
-// when it would be shorter than 0.3 seconds.
+// Live voice typing transcribes a piece at each pause of about a third of a second (in VAD frames).
+// One that reaches the maximum without a spoken mark is kept whole, so that its audio isn't
+// transcribed over and over.
 private const val LIVE_PAUSE_FRAMES = 12
 private const val LIVE_MIN_PIECE_SAMPLES = 16000
 private const val LIVE_MAX_PIECE_SAMPLES = 16000 * 15
 private const val LIVE_MIN_FINAL_SAMPLES = 16000 * 3 / 10
 
-// After a tap to stop, the last piece's transcript is used as it is when no voice was heard since
-// and it ended less than this long ago. After longer the rest is transcribed all the same, in case
-// it holds soft speech that the voice detection missed.
+// A longer tail than this after the last piece is transcribed even when no voice was heard in it,
+// in case it holds soft speech that the voice detection missed.
 private const val LIVE_TRUSTED_TAIL_SAMPLES = 16000
 
-// 30 ms frames of voice it takes to count as the user having talked, so a knock or a door doesn't
-// start the auto-stop countdown while they are still thinking.
+// In 30 ms frames. A knock or a door is shorter, so it doesn't start the auto-stop countdown.
 private const val MIN_VOICE_FRAMES = 4
 
-// With auto-stop on, the mic closes by itself when nobody has said anything for this long.
 private const val NOBODY_TALKED_SAMPLES = 16000 * 30
 
-// How long to wait, after a tap to stop, for the recording loop to take in what the mic has
-// already heard before the mic is stopped for it.
+// Time for the recording loop to take in what the mic has already heard.
 private const val STOP_WAIT_MS = 300L
 
-/**
- * Live voice typing. [convert] turns a raw transcript into the text to type (spoken punctuation);
- * the result passed to [AudioRecognizerListener.finished] is then already converted.
- * [isOrdinaryWord]: see [LiveSegmenter.continueSentence].
- */
+/** [AudioRecognizerListener.finished] then gets text that [convert] was already applied to. */
 data class LiveTranscriptionSettings(
     val convert: (String) -> String,
     val isOrdinaryWord: (String) -> Boolean? = { null }
@@ -136,8 +122,7 @@ data class RecordingSettings(
     val requestAudioFocus: Boolean,
     val canExpandSpace: Boolean,
     val useVADAutoStop: Boolean,
-    // Android's own noise suppression on the mic (often done by the phone's audio chip, so it
-    // costs little battery). Used only where the phone offers it.
+    // Often done by the phone's audio chip, so it costs little battery.
     val suppressNoise: Boolean = false
 )
 
@@ -161,7 +146,7 @@ class AudioRecognizer(
     private var recorder: AudioRecord? = null
     private var noiseSuppressor: NoiseSuppressor? = null
 
-    // Starts as given; the glossary can arrive after recording has started.
+    // The glossary can arrive after recording has started.
     @Volatile private var decodingConfiguration: DecodingConfiguration = settings.decodingConfiguration
 
     fun setGlossary(glossary: List<String>) {
@@ -175,8 +160,6 @@ class AudioRecognizer(
 
     private var floatSamples: FloatBuffer = FloatBuffer.allocate(16000 * 30)
 
-    // End of the last 100 ms chunk a voice was heard in, and whether the recording ended on
-    // auto-stop. Used to cut the trailing silence; see speechEnd.
     private var lastSpeechEndSample = 0
     private var stoppedOnSilence = false
     private var recorderJob: Job? = null
@@ -185,15 +168,13 @@ class AudioRecognizer(
 
     private var focusRequest: AudioFocusRequest? = null
 
-    // Android silences a recording while another app with priority uses the mic (a call, or an
-    // app on screen recording audio). The recording keeps running and gets audio back by itself
-    // once the other app lets go; meanwhile the user is told why nothing is heard.
+    // Android silences a recording while an app with priority uses the mic (a call, say), and gives it
+    // audio again by itself once that app lets go.
     @Volatile private var micSilenced = false
     private var recordingCallback: Any? = null
 
-    // Live voice typing state. The audio start is where the next piece begins; the last run end
-    // is where the newest transcribed piece ended. Both are written only by the live pieces and
-    // the final run, which never overlap; the recording loop reads them.
+    // The live positions are written only by the live pieces and the final run, which never overlap;
+    // the recording loop reads them.
     private val liveSettings = settings.liveTranscription
     private var segmenter: LiveSegmenter? = liveSettings?.let { LiveSegmenter(it.isOrdinaryWord, it.convert) }
     @Volatile private var liveAudioStart = 0
@@ -379,8 +360,7 @@ class AudioRecognizer(
             recorder.setPreferredMicrophoneDirection(MicrophoneDirection.MIC_DIRECTION_TOWARDS_USER)
         }
 
-        // Attached before recording starts, as through live-3. Attaching it to a running
-        // recording (live-4 to live-6) is when early auto-stops began.
+        // Before recording starts: attaching it to a running recording makes auto-stop come early.
         attachNoiseSuppressor(recorder)
 
         return recorder
@@ -440,8 +420,7 @@ class AudioRecognizer(
         val vadSampleBuffer = ShortBuffer.allocate(480)
         var numConsecutiveNonSpeech = 0
         var numConsecutiveSpeech = 0
-        // Auto-stop counts frames where neither the VAD nor the loudness check heard a voice, so
-        // soft or noise-filtered speech that the VAD misses doesn't end the recording.
+        // The VAD alone misses soft or noise-filtered speech, so auto-stop also asks the loudness check.
         val voiceEnergy = VoiceEnergy()
         var framesSinceVoice = 0
         var voiceFrames = 0
@@ -453,7 +432,6 @@ class AudioRecognizer(
         // Not 0 when the user switched to another mic while dictating.
         val startPosition = floatSamples.position()
 
-        // Takes in the first [n] of [samples]: listens for a voice and keeps the audio.
         fun takeIn(n: Int) {
             var hadVoice = vad == null
             for (i in 0 until n) {
@@ -498,8 +476,7 @@ class AudioRecognizer(
             }
             yield()
 
-            // Another app has the mic: Android sends silence. Nothing of it is kept or counted
-            // toward auto-stop, and the buzz plays again once the mic is back.
+            // Another app has the mic and Android sends silence, which must not count toward auto-stop.
             if (++chunksSinceSilencingCheck >= 10) {
                 chunksSinceSilencingCheck = 0
                 micSilenced = isSilencedNow(recorder)
@@ -614,7 +591,6 @@ class AudioRecognizer(
         }
     }
 
-    /** Ends the recording from the recording loop: on silence, a full buffer or a failed mic. */
     private suspend fun stopByItself() {
         yield()
         withContext(Dispatchers.Main) {
@@ -773,21 +749,19 @@ class AudioRecognizer(
         }
     }
 
-    // Pieces transcribed while recording keep the recording screen as it is: no status changes, and
-    // Whisper's token-by-token partials are not shown (the piece's result is, through liveText).
+    // Pieces transcribed while recording leave the recording screen as it is; their result goes
+    // through liveText.
     private val quietCallback: ModelInferenceCallback = object : ModelInferenceCallback {
         override fun updateStatus(state: InferenceState) {}
         override fun languageDetected(language: Language) {}
         override fun partialResult(string: String) {}
     }
 
-    /** Called from the recording loop during a pause; starts transcribing a piece if one is due. */
     private fun maybeStartLivePiece() {
         if (livePauseHandled) return
         if (liveJob?.isActive == true) return
         val start = liveAudioStart
         val end = floatSamples.position()
-        // Nothing new said since the last piece, or too little audio to be worth a run.
         if (lastSpeechEndSample <= max(start, lastLiveRunEnd)) return
         if (end - start < LIVE_MIN_PIECE_SAMPLES) return
 
@@ -801,8 +775,7 @@ class AudioRecognizer(
 
     private suspend fun runLivePiece(samples: FloatArray, end: Int, keepAll: Boolean) {
         loadModelJob?.join()
-        // A piece that fails or comes back empty says nothing new: the preview stays and the next
-        // piece or the final pass covers this audio again.
+        // The next piece or the final pass covers this audio again.
         val raw = transcribeOrNull(samples, quietCallback) ?: return
         if (raw.isEmpty() && !keepAll) return
         val seg = segmenter ?: return
@@ -815,14 +788,13 @@ class AudioRecognizer(
             if (result.advanceAudioStart) liveAudioStart = end
         }
 
-        val committed = seg.committed
         val display = seg.display()
         withContext(Dispatchers.Main) {
-            listener.liveText(committed, display)
+            listener.liveText(display)
         }
     }
 
-    /** The transcript of [samples], "" when Whisper heard nothing, or null when it failed. */
+    /** "" when Whisper heard nothing, null when it failed. */
     private suspend fun transcribeOrNull(samples: FloatArray, callback: ModelInferenceCallback): String? {
         val raw = try {
             modelRunner.run(
@@ -842,10 +814,9 @@ class AudioRecognizer(
         return if (isBlankResult(raw)) "" else raw
     }
 
-    /** Where the audio worth transcribing ends: after auto-stop, soon after the last voice. */
     private fun speechEnd(): Int {
-        // Only after auto-stop: about two seconds of silence were heard at the end, so cutting it
-        // can't lose speech. A recording the user stopped by hand is sent whole.
+        // Auto-stop heard only silence at the end, so cutting it can't lose speech. A recording the
+        // user stopped by hand is sent whole.
         val recordedSamples = floatSamples.position()
         return if (stoppedOnSilence && lastSpeechEndSample > 0) {
             min(recordedSamples, lastSpeechEndSample + SILENCE_KEPT_AFTER_SPEECH_SAMPLES)
@@ -854,7 +825,6 @@ class AudioRecognizer(
         }
     }
 
-    /** The end of a live recording: transcribe only what the pieces haven't settled yet. */
     private suspend fun runLiveFinal(seg: LiveSegmenter) {
         liveJob?.join()
         loadModelJob?.join()
@@ -868,21 +838,18 @@ class AudioRecognizer(
         val nothingSaid = stoppedOnSilence && lastSpeechEndSample == 0
 
         if (nothingSaid || (noNewSpeech && pieceCoversIt)) {
-            // Stopped in a pause the last piece already covered: its transcript stands.
             seg.keepPending()
         } else if (endSample - start < LIVE_MIN_FINAL_SAMPLES) {
             seg.keepPending()
         } else {
             val raw = transcribeOrNull(floatSamples.array().sliceArray(start until endSample), finalCallback)
-            // When the final pass fails, what was shown is typed as it is.
             val keptShown = if (raw == null) {
                 seg.keepPending()
                 true
             } else {
                 seg.onPiece(raw, final = true).keptShown
             }
-            // What was shown ends where the last piece did, so words said since then are only in
-            // the audio: transcribe just those and add them.
+            // The shown text ends where the last piece did, so words said since are only in the audio.
             if (keptShown && settledEnd > start && endSample - settledEnd >= LIVE_MIN_FINAL_SAMPLES) {
                 transcribeOrNull(floatSamples.array().sliceArray(settledEnd until endSample), finalCallback)
                     ?.let { seg.onPiece(it, final = true) }
@@ -892,9 +859,8 @@ class AudioRecognizer(
         finishWith(seg.committed)
     }
 
-    // Whisper's token-by-token partials start over from the start of the piece, so showing them
-    // would make the preview shrink and grow back. The preview from the last piece stays on screen
-    // until the final text replaces it.
+    // Whisper's token-by-token partials start over with each piece, so showing them would make the
+    // preview shrink and grow back.
     private val finalCallback: ModelInferenceCallback = object : ModelInferenceCallback {
         override fun updateStatus(state: InferenceState) = runnerCallback.updateStatus(state)
         override fun languageDetected(language: Language) = runnerCallback.languageDetected(language)

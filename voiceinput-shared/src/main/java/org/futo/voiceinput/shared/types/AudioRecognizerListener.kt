@@ -22,11 +22,8 @@ interface AudioRecognizerListener {
 
     fun processing()
 
-    /**
-     * Live voice typing: [committed] is final (sentences up to the last spoken mark), [display]
-     * is that plus the sentence still being said, for showing in the text field.
-     */
-    fun liveText(committed: String, display: String) {}
+    /** [display] is the final text plus the sentence still being said. */
+    fun liveText(display: String) {}
 
     /** Called once per recording, when the mic first gives real (not silent) audio. */
     fun listening() {}
@@ -34,6 +31,6 @@ interface AudioRecognizerListener {
     /** Another app took the mic; [listening] comes again once it is back. */
     fun micTaken() {}
 
-    /** Called when the recording ends on its own, after a pause or when out of space. */
+    /** The recording ended on its own, after a pause or when out of space. */
     fun stoppedListening() {}
 }

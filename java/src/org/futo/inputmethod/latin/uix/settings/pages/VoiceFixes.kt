@@ -38,11 +38,9 @@ import org.futo.inputmethod.latin.uix.theme.Typography
 import org.futo.inputmethod.latin.uix.utils.MyFixes
 import org.futo.inputmethod.latin.uix.utils.SpokenPunctuation
 
-/** A correction as shown: a mark with its spoken word, ", (comma)", else the word itself. */
 private fun shown(correction: String): String =
     SpokenPunctuation.wordFor(correction)?.let { "$correction  ($it)" } ?: correction
 
-/** A correction as written in the edit box: a mark as its spoken word. */
 private fun editable(correction: String): String =
     SpokenPunctuation.wordFor(correction) ?: correction
 
@@ -56,10 +54,6 @@ private fun SectionHeading(text: String) {
     )
 }
 
-/**
- * Misheard word fixes: the ones the user wrote, which they can add, change and delete, and the
- * ones learned from their edits, which they can delete. Everything stays on the phone.
- */
 @Composable
 fun VoiceFixesScreen(navController: NavHostController = rememberNavController()) {
     val context = LocalContext.current
@@ -69,7 +63,7 @@ fun VoiceFixesScreen(navController: NavHostController = rememberNavController())
     var mine by remember { mutableStateOf(VoiceEditTracker.myFixes(context)) }
     var learned by remember { mutableStateOf(VoiceEditTracker.learnedFixes(context)) }
 
-    // The fix being edited: null when the dialog is closed, a blank fix when adding one.
+    // Null when the dialog is closed, a blank fix when adding one.
     var editing by remember { mutableStateOf<MyFixes.Fix?>(null) }
     var confirmForget by remember { mutableStateOf(false) }
 

@@ -138,12 +138,9 @@ private class VoiceInputActionWindow(
     private val liveTyping: Boolean = context.getSetting(LIVE_VOICE_TYPING)
     private val buzzWhenListening: Boolean = context.getSetting(BUZZ_WHEN_LISTENING)
 
-    // Live voice typing: the sentences already final, kept if voice input is cancelled.
-    private var liveCommitted = ""
     private var liveDisplay = ""
 
-    // Live voice typing applies the fixes as each piece comes in (see loadSettings), so the
-    // preview already shows them; otherwise they're applied here, before spoken punctuation.
+    // Live pieces already had the fixes applied, in loadSettings.
     private fun sanitizeForInput(text: String): String =
         ModelOutputSanitizer.sanitize(
             if (liveTyping) text else VoiceEditTracker.applyFixes(context, text, spokenPunctuationOnly),
@@ -175,7 +172,7 @@ private class VoiceInputActionWindow(
                 languageSpecificModels = languageSpecificModels
             ),
             decodingConfiguration = DecodingConfiguration(
-                // Built after the mic is open (see buildGlossary), so it doesn't delay recording.
+                // Built once the mic is open (see buildGlossary), so it doesn't delay recording.
                 glossary = emptyList(),
                 languages = allowedLanguages,
                 suppressSymbols = disallowSymbols
@@ -203,8 +200,7 @@ private class VoiceInputActionWindow(
         } else {
             emptyList()
         }
-        // Words from the user's own fixes and those learned from their edits come first: they're
-        // the words Whisper has been getting wrong.
+        // First in line, as these are the words Whisper gets wrong.
         val learnedWords = VoiceEditTracker.learnedWords(context)
         return VoiceGlossary.select(
             dictionaryWords = learnedWords + dictionaryWords,
@@ -246,18 +242,13 @@ private class VoiceInputActionWindow(
 
     private var inputTransaction = manager.createInputTransaction()
 
-    // The text around the cursor when voice input opened; kept if the field is taken back.
+    // From when voice input opened: taking the field back must not change it.
     private val startContext = inputTransaction.textContext
 
-    // Live voice typing: the text last put in the field, and how much of it was left there as
-    // plain text when an app restarted the field mid-dictation (written again only past that).
     private var liveShown = ""
     private var liveLeftInField = ""
 
-    /**
-     * Writes live text, taking the field back first if the app ended the keyboard's hold on it
-     * while the user was talking, so nothing said is lost or typed twice.
-     */
+    /** Takes the field back first if the app restarted it; see [LiveTextRecovery]. */
     private fun writeLive(fullText: String, final: Boolean) {
         if (!inputTransaction.isActive) {
             val newTransaction = try { manager.createInputTransaction() } catch (e: Exception) { null }
@@ -321,13 +312,13 @@ private class VoiceInputActionWindow(
                 state.soundPlayer?.playCancelSound()
                 cancelPlayed = true
             }
-            // Live voice typing: what was shown stays, so nothing said is lost.
+            // Live text already shown stays in the field.
             inputTransaction.cancel()
         }
     }
 
     override fun recordingStarted(device: MicrophoneDeviceState) {
-        // With the buzz on, it is the only cue: the start sound plays before the mic is ready.
+        // The start sound plays before the mic is ready, so the buzz replaces it.
         if (shouldPlaySounds && !buzzWhenListening) {
             state.soundPlayer?.playStartSound()
         }
@@ -345,7 +336,7 @@ private class VoiceInputActionWindow(
         wasFinished = true
 
         manager.getLifecycleScope().launch(Dispatchers.Main) {
-            // Never end up with less than was shown while talking.
+            // A blank final pass must not take back what was shown.
             val text = if (liveTyping && result.isBlank() && liveDisplay.isNotBlank()) liveDisplay else result
             val sanitized = sanitizeForInput(text)
             if (liveTyping) writeLive(sanitized, final = true) else inputTransaction.commit(sanitized)
@@ -365,10 +356,9 @@ private class VoiceInputActionWindow(
         }
     }
 
-    override fun liveText(committed: String, display: String) {
+    override fun liveText(display: String) {
         manager.getLifecycleScope().launch(Dispatchers.Main) {
             if (wasFinished) return@launch
-            liveCommitted = committed
             liveDisplay = display
             writeLive(sanitizeForInput(display), final = false)
         }
@@ -387,7 +377,7 @@ private class VoiceInputActionWindow(
 
     private var buzzed = false
     override fun micTaken() {
-        // Buzz again once the mic is back, so the user knows to carry on.
+        // So it buzzes again once the mic is back.
         buzzed = false
     }
 
@@ -403,12 +393,10 @@ private class VoiceInputActionWindow(
                 vibrator.vibrate(40)
             }
         } catch (_: Exception) {
-            // No buzz is better than a crash.
         }
     }
 
-    // When the mic stops on its own: two light taps, unlike the single start buzz, so a stop
-    // while you are still talking doesn't go unnoticed.
+    // Two light taps, unlike the single start buzz, so a stop while still talking is noticed.
     override fun stoppedListening() {
         if (!buzzWhenListening) return
         try {
@@ -425,7 +413,6 @@ private class VoiceInputActionWindow(
                 vibrator.vibrate(timings, -1)
             }
         } catch (_: Exception) {
-            // No buzz is better than a crash.
         }
     }
 
@@ -470,10 +457,7 @@ val VoiceInputAction = Action(icon = R.drawable.mic_fill,
         }
     }
 )
-/**
- * With "Buzz when listening" on, the mic gives one buzz: the one when it is listening. The usual
- * key-press buzz on the mic is skipped so there aren't two.
- */
+/** The mic buzzes once it is listening, so its key-press buzz is skipped to leave only one. */
 object VoiceInputPressFeedback {
     @JvmStatic
     fun skipPressBuzz(context: Context, action: Action): Boolean =

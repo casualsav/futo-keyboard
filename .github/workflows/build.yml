@@ -1,9 +1,6 @@
 # cost: free (public repository on GitHub-hosted runners), about 30 minutes a run
 name: Build
 
-# Unit tests and an installable unstable debug APK, on GitHub's ubuntu-latest machines. A pull
-# request runs it once on the tree that will land; a hand start runs it on any branch.
-
 on:
   pull_request:
   workflow_dispatch:
@@ -24,10 +21,13 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Check the fork's own comments
+        run: python3 -I .github/scripts/check-comments.py
+
       - uses: ./.github/actions/prepare
 
       # FUTO derives the version from full git history, which a shallow checkout lacks.
-      # Only arm64 is built (.github/arm64-only.gradle): the owner's phone is arm64, and each ABI is a full native compile.
+      # Only arm64, as each ABI is a full native compile.
       - name: Unit tests and debug APK
         env:
           VERSION_CODE: ${{ github.run_number }}
