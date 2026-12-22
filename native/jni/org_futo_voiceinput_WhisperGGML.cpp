@@ -210,6 +210,7 @@ static jstring WhisperGGML_infer(JNIEnv *env, jobject instance, jlong handle, jf
 
     AKLOGI("Calling whisper_full");
     int res = whisper_full(state->context, wparams, samples, (int)num_samples);
+    env->ReleaseFloatArrayElements(samples_array, samples, JNI_ABORT);
     if(res != 0) {
         AKLOGE("WhisperGGML whisper_full failed with non-zero code %d", res);
     }

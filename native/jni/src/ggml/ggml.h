@@ -608,6 +608,9 @@ struct ggml_compute_params {
     // work buffer for all threads
     size_t wsize;
     void * wdata;
+
+    // atomic_int, shared by all threads: the next unclaimed piece of a matrix multiplication
+    void * current_chunk;
 };
 
 // misc
