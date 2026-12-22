@@ -57,34 +57,48 @@ endif()
 include(${CMAKE_CURRENT_SOURCE_DIR}/NativeFileList.cmake)
 
 # ------------------------------------------------------------------
-# Static library: libjni_latinime_common_static
+# Static library: libjni_latinime_common_static<suffix>
+# Shared library: libjni_latinime<suffix>.so
+# Extra arguments are compile options for both.
 # ------------------------------------------------------------------
-add_library(jni_latinime_common_static STATIC ${LATIN_IME_CORE_SRC_FILES})
+function(add_latinime suffix)
+    set(static_lib jni_latinime_common_static${suffix})
+    add_library(${static_lib} STATIC ${LATIN_IME_CORE_SRC_FILES})
 
-target_include_directories(jni_latinime_common_static PRIVATE ${LATIN_IME_CORE_INCLUDE})
-if(EXT_BUILD)
-    target_include_directories(jni_latinime_common_static PRIVATE ${JNI_INCLUDE_DIRS})
-endif()
+    target_include_directories(${static_lib} PRIVATE ${LATIN_IME_CORE_INCLUDE})
+    target_compile_options(${static_lib} PRIVATE ${ARGN})
+    if(EXT_BUILD)
+        target_include_directories(${static_lib} PRIVATE ${JNI_INCLUDE_DIRS})
+    endif()
 
-if(FLAG_DO_PROFILE)
-    message(STATUS "Making profiling version of native library")
-    target_compile_definitions(jni_latinime_common_static PRIVATE FLAG_DO_PROFILE)
-    target_compile_options(jni_latinime_common_static PRIVATE -funwind-tables)
-elseif(FLAG_DBG)
-    message(STATUS "Making debug version of native library")
-    target_compile_definitions(jni_latinime_common_static PRIVATE FLAG_DBG)
-endif()
+    if(FLAG_DO_PROFILE)
+        message(STATUS "Making profiling version of native library")
+        target_compile_definitions(${static_lib} PRIVATE FLAG_DO_PROFILE)
+        target_compile_options(${static_lib} PRIVATE -funwind-tables)
+    elseif(FLAG_DBG)
+        message(STATUS "Making debug version of native library")
+        target_compile_definitions(${static_lib} PRIVATE FLAG_DBG)
+    endif()
 
-# ------------------------------------------------------------------
-# Shared library: libjni_latinime.so
-# ------------------------------------------------------------------
-if(NOT EXT_BUILD)
-    add_library(jni_latinime SHARED ${LATIN_IME_JNI_SRC_FILES})
+    if(NOT EXT_BUILD)
+        set(shared_lib jni_latinime${suffix})
+        add_library(${shared_lib} SHARED ${LATIN_IME_JNI_SRC_FILES})
 
-    target_include_directories(jni_latinime PRIVATE ${LATIN_IME_JNI_INCLUDE})
+        target_include_directories(${shared_lib} PRIVATE ${LATIN_IME_JNI_INCLUDE})
+        target_compile_options(${shared_lib} PRIVATE ${ARGN})
 
-    target_link_libraries(jni_latinime
-            jni_latinime_common_static
-            log
-            dl)
+        target_link_libraries(${shared_lib}
+                ${static_lib}
+                log
+                dl)
+    endif()
+endfunction()
+
+add_latinime("")
+
+# The same library using the dot-product and half-float instructions that arm64 phones have had
+# since about 2018, which make voice typing about a third cheaper to run. JniUtils loads it when
+# the CPU has them, and the plain library otherwise.
+if(NOT EXT_BUILD AND ANDROID_ABI STREQUAL "arm64-v8a")
+    add_latinime("_v82" -march=armv8.2-a+dotprod+fp16)
 endif()

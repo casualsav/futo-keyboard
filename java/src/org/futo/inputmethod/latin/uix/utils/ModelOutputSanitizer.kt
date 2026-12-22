@@ -1,6 +1,8 @@
 package org.futo.inputmethod.latin.uix.utils
 
 import org.futo.inputmethod.latin.RichInputMethodManager
+import org.futo.voiceinput.shared.live.LiveSegmenter
+import java.util.Locale
 
 data class TextContext(
     val beforeCursor: CharSequence?,
@@ -28,7 +30,6 @@ object ModelOutputSanitizer {
         return this.isNotEmpty() && this.first().isWhitespace()
     }
 
-    private val englishIRegex = Regex("^I\\s.*")
     private val beforeEndsPunctRegex = Regex(".*[.:?!]$")
 
     @JvmStatic
@@ -38,16 +39,31 @@ object ModelOutputSanitizer {
         textContext: TextContext?,
         spokenPunctuationOnly: Boolean = false,
         // Live voice typing converts each piece as it comes; converting again would remove the marks.
-        alreadyConverted: Boolean = false
+        alreadyConverted: Boolean = false,
+        isOrdinaryWord: (String) -> Boolean? = { null }
     ): String {
         val text = if (spokenPunctuationOnly && !alreadyConverted) SpokenPunctuation.apply(result) else result
         if (textContext == null) {
             return text
         }
 
-        val locale = RichInputMethodManager.getInstance().getCurrentSubtypeLocale()
+        return fit(text, textContext, RichInputMethodManager.getInstance().getCurrentSubtypeLocale(),
+            spokenPunctuationOnly, isOrdinaryWord)
+    }
 
-        var trimmed = text.trim()
+    /**
+     * [text] with the capital and the spaces it needs where the cursor is. [isOrdinaryWord]: see
+     * [LiveSegmenter.continueSentence].
+     */
+    internal fun fit(
+        text: String,
+        textContext: TextContext,
+        locale: Locale,
+        spokenPunctuationOnly: Boolean,
+        isOrdinaryWord: (String) -> Boolean?
+    ): String {
+        // A line break left in spoken-punctuation mode was said aloud.
+        var trimmed = if (spokenPunctuationOnly) text.trim(' ') else text.trim()
         if (trimmed.isEmpty()) return ""
 
         val before = (textContext.beforeCursor?.toString() ?: "")
@@ -77,22 +93,27 @@ object ModelOutputSanitizer {
 
         // Capitalization - whisper always capitalizes first character
         val beforeTrimmed = before.trimEnd()
-        val isAcronym = trimmed.length >= 2 &&
-                trimmed[0].isUpperCase() &&
-                trimmed[1].isUpperCase()
-        val isEnglishI = locale.language == "en" && ((trimmed.length == 1 && trimmed.first() == 'I') || englishIRegex.matches(trimmed))
-        val needsLowercase = !beforeTrimmed.isEmpty() && !beforeEndsPunctRegex.matches(beforeTrimmed) && !isAcronym && !isEnglishI
-        if (needsLowercase) {
-            trimmed = trimmed.replaceFirstChar { it.lowercase(locale) }
+        val continuesSentence = !beforeTrimmed.isEmpty() && !beforeEndsPunctRegex.matches(beforeTrimmed)
+        if (continuesSentence) {
+            val isAcronym = trimmed.length >= 2 && trimmed[0].isUpperCase() && trimmed[1].isUpperCase()
+            trimmed = when {
+                locale.language == "en" ->
+                    LiveSegmenter.continueSentence(trimmed, isOrdinaryWord, lowercaseUnknown = true)
+                isAcronym -> trimmed
+                else -> trimmed.replaceFirstChar { it.lowercase(locale) }
+            }
         }
 
         // Leading and trailing spaces
+        val startsWithMark = spokenPunctuationOnly && (trimmed.first().isPunctuation() || trimmed.first() == '\n')
         val needsLeadingSpace = before.isNotEmpty() && !before.endsWithWhitespaceOrNewline() &&
+                !startsWithMark &&
                 !before.last().isOpeningBracket() &&
                 before.last() != '—' &&
                 before.last() != '"' &&
                 before.last() != '*'
         val needsTrailingSpace = after.isNotEmpty() &&
+                !trimmed.endsWithWhitespaceOrNewline() &&
                 !after.startsWithWhitespaceOrNewline() &&
                 !after.first().isPunctuation() &&
                 !after.first().isClosingBracket() &&

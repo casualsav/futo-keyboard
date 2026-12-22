@@ -233,4 +233,13 @@ class VoiceEditLearningTest {
         val fixes = MyFixes().with(MyFixes.Fix(",", listOf("Don")))
         assertEquals("Donald comma", fixes.apply("Donald Don", spokenPunctuation = true))
     }
+
+    @Test
+    fun anEverydayWordIsNeverReplacedByLearning() {
+        val book = CorrectionBook()
+        repeat(3) { book.learn(outcome("I think there late again", "I think their late again")!!) }
+        assertEquals("we went there", book.apply("we went there"))
+        repeat(2) { book.learn(outcome("open for you please now", "open FUTO please now")!!) }
+        assertEquals("the FUTO keyboard", book.apply("the for you keyboard"))
+    }
 }

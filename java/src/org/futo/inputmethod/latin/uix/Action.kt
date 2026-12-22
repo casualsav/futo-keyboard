@@ -89,6 +89,9 @@ interface KeyboardManagerForAction {
     fun announce(s: String)
     fun getActiveLocales(): List<Locale>
 
+    /** Whether the dictionary has [word] in lowercase rather than as a name; null without one. */
+    fun isUsuallyLowercase(word: String): Boolean?
+
     fun overrideInputConnection(inputConnection: InputConnection, editorInfo: EditorInfo)
     fun unsetInputConnection(): Boolean
 

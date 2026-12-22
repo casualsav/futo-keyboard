@@ -42,4 +42,11 @@ class LiveTextRecoveryTest {
     fun nothingWrittenMeansAllOfIt() {
         assertEquals("Hello.", LiveTextRecovery.remainder("", "Hello."))
     }
+
+    @Test
+    fun aNewLineIsNeitherLostNorTypedTwice() {
+        assertEquals("\nBye", LiveTextRecovery.remainder("Hello", "Hello\nBye"))
+        val left = LiveTextRecovery.leftInField("Hello\n", "Hello\n")
+        assertEquals("Bye", LiveTextRecovery.remainder(left, "Hello\nBye"))
+    }
 }

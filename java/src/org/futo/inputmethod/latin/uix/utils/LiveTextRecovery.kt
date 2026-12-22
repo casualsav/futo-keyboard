@@ -17,6 +17,7 @@ object LiveTextRecovery {
      * written again).
      */
     fun leftInField(beforeCursor: String, shown: String): String {
+        if (shown.isNotEmpty() && beforeCursor.endsWith(shown)) return shown
         val s = shown.trimEnd()
         if (s.isBlank()) return ""
         return if (beforeCursor.trimEnd().endsWith(s)) s else ""
@@ -28,19 +29,23 @@ object LiveTextRecovery {
      * as many words as [written] has. Starts with a space where one is needed.
      */
     fun remainder(written: String, target: String): String {
-        if (written.isBlank()) return target
+        if (written.isEmpty()) return target
         val cleanCut = target.startsWith(written) && (target.length == written.length ||
             !target[written.length].isLetterOrDigit() || !written.last().isLetterOrDigit())
         val rest = if (cleanCut) {
             target.substring(written.length)
         } else {
             val n = WORD.findAll(written).count()
-            val match = WORD.findAll(target).drop(n - 1).firstOrNull()
-            if (n == 0 || match == null) "" else target.substring(match.range.last + 1)
+            val match = WORD.findAll(target).drop((n - 1).coerceAtLeast(0)).firstOrNull()
+            when {
+                n == 0 -> target
+                match == null -> ""
+                else -> target.substring(match.range.last + 1)
+            }
         }
-        val trimmed = rest.trimStart()
+        val trimmed = rest.trimStart { it.isWhitespace() && it != '\n' }
         if (trimmed.isEmpty()) return ""
-        val needsSpace = trimmed.first() !in ".,;:!?)]}\"”'’" && !written.last().isWhitespace()
+        val needsSpace = trimmed.first() !in ".,;:!?)]}\"”'’\n" && !written.last().isWhitespace()
         return if (needsSpace) " $trimmed" else trimmed
     }
 }
