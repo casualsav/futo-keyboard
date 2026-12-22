@@ -1,21 +1,14 @@
 package org.futo.inputmethod.latin.uix.utils
 
 /**
- * Live voice typing writes into the text field as the user talks. Some apps restart the text
- * field while that happens, which ends the keyboard's hold on it: the words shown so far stay in
- * the field as plain text, and later writes would go nowhere. Voice typing then takes the field
- * again and writes only what isn't there yet, so nothing is lost and nothing is typed twice.
- *
- * Pure Kotlin, no Android types, so it is unit-tested on the JVM.
+ * Some apps restart the text field while live voice typing writes into it. The words shown so far
+ * stay as plain text and later writes go nowhere, so voice typing takes the field again and writes
+ * only what isn't there yet.
  */
 object LiveTextRecovery {
     private val WORD = Regex("""[\p{L}\p{N}'’]+""")
 
-    /**
-     * What of [shown] is still in the field after the hold on it ended: [shown] itself when the
-     * text before the cursor ends with it, else nothing (the app cleared it, so all of it is
-     * written again).
-     */
+    /** Empty when the app cleared the field, so all of [shown] is written again. */
     fun leftInField(beforeCursor: String, shown: String): String {
         if (shown.isNotEmpty() && beforeCursor.endsWith(shown)) return shown
         val s = shown.trimEnd()
@@ -23,11 +16,7 @@ object LiveTextRecovery {
         return if (beforeCursor.trimEnd().endsWith(s)) s else ""
     }
 
-    /**
-     * The part of [target] still to write when [written] is already in the field. When [target]
-     * starts with [written] that's the rest; otherwise (the final pass reworded a word) it skips
-     * as many words as [written] has. Starts with a space where one is needed.
-     */
+    /** When the final pass reworded something, this skips as many words as [written] has. */
     fun remainder(written: String, target: String): String {
         if (written.isEmpty()) return target
         val cleanCut = target.startsWith(written) && (target.length == written.length ||

@@ -1,15 +1,10 @@
 package org.futo.inputmethod.latin.uix.utils
 
 /**
- * Spoken-punctuation mode for voice input: the text carries only the punctuation the user
- * says aloud. Whisper punctuates on its own; [apply] removes every mark it wrote, then turns
- * spoken words ("comma", "period", "question mark", …) into marks, and "new line" and
- * "new paragraph" into line breaks.
- *
- * Pure Kotlin, no Android types, so it is unit-tested on the JVM.
+ * Whisper punctuates on its own, so [apply] removes every mark it wrote before turning the spoken
+ * words into marks and line breaks.
  */
 object SpokenPunctuation {
-    /** Spoken words and the mark each becomes; longer phrases are matched first. */
     private val SPOKEN = listOf(
         "new paragraph" to "\n\n",
         "exclamation point" to "!",
@@ -21,7 +16,7 @@ object SpokenPunctuation {
         "semicolon" to ";",
         "period" to ".",
         "comma" to ",",
-        // Whisper often hears "comma" as "Kama"; "coma" and "karma" are real words, so they stay words.
+        // Whisper often hears "comma" as "Kama". "coma" and "karma" are real words, so they stay.
         "kama" to ",",
         "kamma" to ",",
         "colon" to ":",
@@ -35,11 +30,9 @@ object SpokenPunctuation {
     )
     private val MARK_BY_WORDS = SPOKEN.associate { (words, mark) -> words to mark }
 
-    /** The mark a spoken word stands for ("comma" -> ","), or null. */
     fun markFor(words: String): String? =
         MARK_BY_WORDS[words.trim().lowercase().split(Regex("""\s+""")).joinToString(" ")]
 
-    /** The word to say for a mark ("," -> "comma"), or null when it isn't one. */
     fun wordFor(mark: String): String? = when (mark.trim()) {
         "," -> "comma"
         "." -> "period"
@@ -50,10 +43,9 @@ object SpokenPunctuation {
         else -> null
     }
 
-    /** A sentence end the model wrote, and the word after it. */
     private val MODEL_SENTENCE_END_RE = Regex("""[.!?…]+["”»]*\s+(\S+)""")
 
-    /** Marks the model writes; `.`, `,` and `:` between two digits are kept (3.5, 6,000, 6:30). */
+    /** `.`, `,` and `:` between two digits are kept (3.5, 6,000, 6:30). */
     private val MODEL_PUNCTUATION_RE =
         Regex("""(?<!\d)[.,:]|[.,:](?!\d)|[;!?¿¡…"“”„«»]|(?<=\s)[-–—]+(?=\s|$)|^[-–—]+(?=\s)""")
 
@@ -82,30 +74,22 @@ object SpokenPunctuation {
             .replace(SENTENCE_START_RE) { it.groupValues[1] + it.groupValues[2].uppercase() }
     }
 
-    /**
-     * Words that, right before a punctuation word, show it is meant as a noun ("a period of
-     * time", "my colon", "add the comma"), not as a mark.
-     */
+    /** Right before a punctuation word, these show it is meant as a noun ("add the comma"). */
     private val WORD_BEFORE_A_NOUN = setOf(
         "a", "an", "the", "this", "that", "these", "those", "each", "every", "any", "no", "one",
         "my", "your", "his", "her", "its", "our", "their", "whose", "which", "what", "per",
-        // Common compounds: "trial period", "grace period", "waiting period" and the like.
+        // "trial period", "grace period" and the like.
         "trial", "grace", "waiting", "billing", "notice", "cooling", "probation", "probationary", "free",
     )
 
     private val WORD_RE = Regex("""[\p{L}\p{N}']+""")
 
-    /**
-     * True when the punctuation word at [range] of [text] reads as an ordinary word: it follows an
-     * article, possessive or compound word from [WORD_BEFORE_A_NOUN], or it is followed by "of".
-     */
     private fun isUsedAsAWord(text: String, range: IntRange): Boolean {
         val before = WORD_RE.findAll(text.substring(0, range.first)).lastOrNull()?.value?.lowercase()
         val after = WORD_RE.find(text, range.last + 1)?.value?.lowercase()
         return (before != null && before in WORD_BEFORE_A_NOUN) || after == "of"
     }
 
-    /** [word] with its first letter lowercased, unless it is "I", a contraction of it, or all caps. */
     private fun lowerUnlessKept(word: String): String {
         val core = word.trimEnd { !it.isLetterOrDigit() }
         if (core.isEmpty() || !core.first().isUpperCase()) return word

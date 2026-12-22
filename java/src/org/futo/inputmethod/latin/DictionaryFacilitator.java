@@ -180,9 +180,8 @@ public interface DictionaryFacilitator {
     boolean isValidSuggestionWord(final String word);
 
     /**
-     * Whether a word is more often written in lowercase than with a capital, as names are. A
-     * capitalized entry in the user's own dictionary or contacts makes it a name. Null when no
-     * main dictionary is loaded.
+     * False for names, which include words the user's own dictionary or contacts have only with a
+     * capital. Null when no main dictionary is loaded.
      */
     @Nullable Boolean isUsuallyLowercase(final String word);
 

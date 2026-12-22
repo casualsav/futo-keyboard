@@ -29,7 +29,7 @@ import java.util.List;
 public final class JniUtils {
     private static final String TAG = JniUtils.class.getSimpleName();
 
-    /** The same library for arm64 CPUs with dot-product and half-float instructions. */
+    /** For arm64 CPUs with dot-product and half-float instructions. */
     private static final String FAST_LIB_NAME = JniLibName.JNI_LIB_NAME + "_v82";
 
     static {
@@ -48,10 +48,7 @@ public final class JniUtils {
         }
     }
 
-    /**
-     * Whether every core has the instructions the fast library is built with. The kernel lists
-     * only features all cores share; anything unreadable means the plain library.
-     */
+    /** The kernel lists only features all cores share. Anything unreadable means the plain library. */
     private static boolean cpuRunsFastLibrary() {
         final List<String> needed =
                 Arrays.asList("asimddp", "asimdhp", "fphp", "atomics", "asimdrdm", "crc32");

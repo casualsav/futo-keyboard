@@ -1,56 +1,39 @@
 package org.futo.voiceinput.shared.live
 
 /**
- * Live voice typing: decides which words are final while the user is still talking.
+ * Decides which words are final while the user is still talking: those up to the last spoken mark.
+ * The words after it are a preview, transcribed again with the next piece.
  *
- * The recording is transcribed one piece at a time, each piece starting where the last
- * finished sentence ended and running to the pause just heard. Each transcript goes through
- * [convert] first (spoken punctuation: "comma" becomes ","), then only the text up to its last
- * punctuation mark is kept for good. The words after that mark belong to a sentence the user is
- * still saying, so they are shown as a preview and transcribed again with the next piece.
- *
- * When a piece ends right on a mark, the audio start moves to the end of the piece, so that audio
- * is never transcribed again. When the mark is in the middle, the audio start stays put (it isn't
- * known where in the audio the mark was said), the next transcript covers those words again, and
- * the marks already kept are skipped in it, so nothing is typed twice.
- *
- * [isOrdinaryWord] looks a word up in the dictionary; see [continueSentence].
- *
- * Pure Kotlin, no Android types, so it is unit-tested on the JVM.
+ * Where in the audio a mark was said isn't known. When it falls inside a piece the audio start
+ * stays put, and the marks already kept are skipped in the next transcript.
  */
 class LiveSegmenter(
     private val isOrdinaryWord: (String) -> Boolean? = { null },
     private val convert: (String) -> String
 ) {
-    /** Text kept for good, already converted, in the order it was said. */
     var committed: String = ""
         private set
 
-    /** Words after the last mark of the latest transcript: shown, not yet final. */
+    /** Shown, not yet final. */
     var pending: String = ""
         private set
 
-    /** Text kept from the audio since the current audio start; skipped in the next transcript. */
+    /** Kept from the audio since the current audio start; skipped in the next transcript. */
     private var keptFromCurrentAudio = ""
 
     /**
-     * What [onPiece] decided. [keptShown]: the transcript was too poor to use and the text already
-     * shown was kept, so words said after that text are still only in the audio.
+     * [keptShown]: the transcript was too poor to use, so words said after the shown text are still
+     * only in the audio.
      */
     data class Result(val advanceAudioStart: Boolean, val keptShown: Boolean = false)
 
-    /**
-     * Takes the transcript of the audio from the current audio start to a pause.
-     * [final]: the last piece, or a piece grown too long; everything in it is kept.
-     */
+    /** [final]: the last piece, or one grown too long; everything in it is kept. */
     fun onPiece(rawText: String, final: Boolean = false): Result {
         val text = skipKept(convert(rawText).trimSpaces(), keptFromCurrentAudio)
 
         if (final) {
-            // The last pass covers the words already shown as the preview. When it comes back
-            // empty, or with far fewer words than that preview (Whisper sometimes drops most of a
-            // long piece, or returns a stray "Thank you."), what was shown is kept instead, so a
-            // dictation is never lost at the end.
+            // Whisper sometimes drops most of a long piece, or returns a stray "Thank you.", so the
+            // words already shown win over a much shorter final pass.
             if (pending.isNotEmpty() && lostMostOf(pending, text)) {
                 keepPending()
                 return Result(advanceAudioStart = true, keptShown = true)
@@ -61,8 +44,7 @@ class LiveSegmenter(
             return Result(advanceAudioStart = true)
         }
 
-        // A piece that came back empty (noise, or Whisper returning nothing) says nothing new:
-        // the preview stays, rather than vanishing until the next piece brings it back.
+        // Noise, or Whisper returning nothing: the preview stays.
         if (text.isEmpty()) return Result(advanceAudioStart = false)
 
         val lastMarkEnd = lastMarkEnd(text)
@@ -85,25 +67,21 @@ class LiveSegmenter(
         }
     }
 
-    /**
-     * The audio since the last piece holds no new speech: the latest transcript stands, so it is
-     * kept whole without transcribing again.
-     */
+    /** For when no new speech followed the latest transcript, so it stands as it is. */
     fun keepPending() {
         committed = join(isOrdinaryWord, committed, pending)
         pending = ""
         keptFromCurrentAudio = ""
     }
 
-    /** Committed text and preview together, as it should read on screen. */
     fun display(): String = join(isOrdinaryWord, committed, pending)
 
     companion object {
-        /** A spoken new line counts as a mark: what comes before it is final. */
+        /** A spoken new line counts as a mark. */
         private const val MARKS = ".,;:!?\n"
         private val SENTENCE_END = Regex("""([.!?]["”»)\]]*|\n)$""")
 
-        /** Everyday words, lowercased mid-sentence without looking them up. */
+        /** Lowercased mid-sentence without looking them up. */
         val COMMON_WORDS = setOf(
             "a", "about", "above", "actually", "after", "again", "against", "all", "almost",
             "already", "also", "although", "always", "am", "an", "and", "another", "any",
@@ -136,7 +114,7 @@ class LiveSegmenter(
         private val FIRST_WORD = Regex("""^[\p{L}'’]+""")
         private val PRONOUN_I = Regex("""^I(?:'(?:m|ll|ve|d))?\b""")
 
-        /** A mark the user said: not `.`, `,` or `:` between two digits (3.5, 6,000, 6:30). */
+        /** `.`, `,` and `:` between two digits are no marks (3.5, 6,000, 6:30). */
         private fun isMarkAt(text: String, i: Int): Boolean {
             val c = text[i]
             if (c !in MARKS) return false
@@ -150,7 +128,6 @@ class LiveSegmenter(
 
         fun countMarks(text: String): Int = text.indices.count { isMarkAt(text, it) }
 
-        /** Index just past the last mark (and any marks right after it), or -1 with none. */
         fun lastMarkEnd(text: String): Int {
             val i = text.indices.lastOrNull { isMarkAt(text, it) } ?: return -1
             return i + 1
@@ -160,7 +137,6 @@ class LiveSegmenter(
 
         fun wordCount(text: String): Int = WORD.findAll(text).count()
 
-        /** Whether [replacement] has lost most of [shown]: none of its words, or under 60% of them. */
         fun lostMostOf(shown: String, replacement: String): Boolean {
             val shownWords = wordCount(shown)
             if (shownWords == 0) return false
@@ -170,11 +146,8 @@ class LiveSegmenter(
         }
 
         /**
-         * [text] without the part that was already kept. Usually that's everything up to the
-         * same number of marks as [kept] has. When the new transcript heard a spoken mark
-         * differently, its marks no longer line up with the kept words (the cut would land
-         * far from where the kept words end), so it skips as many words as [kept] has instead,
-         * and the words after it still come through.
+         * When the new transcript heard a spoken mark differently, its marks no longer line up with
+         * [kept], so this skips as many words as [kept] has instead.
          */
         fun skipKept(text: String, kept: String): String {
             if (kept.isEmpty()) return text
@@ -192,7 +165,6 @@ class LiveSegmenter(
             return text.substring(end).trimSpaces()
         }
 
-        /** Index of the [n]th mark in [text], or -1. */
         private fun markIndex(text: String, n: Int): Int {
             if (n <= 0) return -1
             var seen = 0
@@ -205,26 +177,11 @@ class LiveSegmenter(
             return -1
         }
 
-        /** [text] after its first [n] marks; all of it when [n] is 0, nothing with fewer. */
-        fun skipMarks(text: String, n: Int): String {
-            if (n <= 0) return text
-            var seen = 0
-            for (i in text.indices) {
-                if (isMarkAt(text, i)) {
-                    seen++
-                    if (seen == n) return text.substring(i + 1).trim()
-                }
-            }
-            return ""
-        }
-
         private fun String.trimSpaces(): String = trim { it.isWhitespace() && it != '\n' }
 
         /**
-         * [text] as it reads in the middle of a sentence. Whisper capitalises the start of every
-         * piece, so an ordinary word loses that capital, while "I", its contractions, words with
-         * other capitals in them and names keep theirs. [isOrdinaryWord] says whether the dictionary has the word in
-         * lowercase, or null when there is no dictionary to ask; [lowercaseUnknown] decides then.
+         * Whisper capitalizes the start of every piece. [lowercaseUnknown] decides when there is no
+         * dictionary to ask and [isOrdinaryWord] returns null.
          */
         fun continueSentence(
             text: String,
@@ -240,7 +197,6 @@ class LiveSegmenter(
 
         fun join(previous: String, next: String): String = join({ null }, previous, next)
 
-        /** [next] after [previous] with one space, capitalised after a sentence end. */
         fun join(isOrdinaryWord: (String) -> Boolean?, previous: String, next: String): String {
             val a = previous.trimSpaces()
             val b = next.trimSpaces()

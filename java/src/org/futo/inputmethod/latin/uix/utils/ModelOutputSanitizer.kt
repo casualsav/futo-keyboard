@@ -38,7 +38,7 @@ object ModelOutputSanitizer {
         result: String,
         textContext: TextContext?,
         spokenPunctuationOnly: Boolean = false,
-        // Live voice typing converts each piece as it comes; converting again would remove the marks.
+        // Set for live voice typing: converting its pieces again would remove their marks.
         alreadyConverted: Boolean = false,
         isOrdinaryWord: (String) -> Boolean? = { null }
     ): String {
@@ -51,10 +51,6 @@ object ModelOutputSanitizer {
             spokenPunctuationOnly, isOrdinaryWord)
     }
 
-    /**
-     * [text] with the capital and the spaces it needs where the cursor is. [isOrdinaryWord]: see
-     * [LiveSegmenter.continueSentence].
-     */
     internal fun fit(
         text: String,
         textContext: TextContext,
@@ -73,8 +69,8 @@ object ModelOutputSanitizer {
             .split("\n")
             .firstOrNull() ?: ""
 
-        // In spoken-punctuation mode every mark left was said aloud, so it stays even when
-        // dictating in front of existing text. The trims below are for marks the model wrote.
+        // In spoken-punctuation mode every mark left was said aloud. These trims are for marks the
+        // model wrote.
         if (!spokenPunctuationOnly) {
             // Whisper tends to generate ellipsis at the end of phrases/sentences more often than appropriate. Which isn't so bad if it's at the very end but frustrating when inserting something inside of a sentence.
             if (trimmed.endsWith("...") && !after.isEmpty()) {

@@ -8,7 +8,6 @@ import org.futo.inputmethod.latin.uix.extendedDarkColorScheme
 import org.futo.inputmethod.latin.uix.theme.ThemeOption
 import org.futo.inputmethod.latin.uix.theme.selector.ThemePreview
 
-// Deep slate with a soft blue accent; the default look of this build.
 private val darkScheme = extendedDarkColorScheme(
     primary=Color(0xFF7AA2F7),
     onPrimary=Color(0xFF0E1424),

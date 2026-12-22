@@ -44,7 +44,6 @@ val CAN_EXPAND_SPACE = SettingsKey(
     default = true
 )
 
-// Android's built-in noise suppression on the mic while voice typing, where the phone offers it.
 val SUPPRESS_MIC_NOISE = SettingsKey(
     key = booleanPreferencesKey("suppress_mic_noise"),
     default = true
@@ -85,14 +84,11 @@ val ANIMATE_BUBBLE = SettingsKey(
     default = true
 )
 
-// Live voice typing: each sentence appears as it is said, up to the last spoken mark, instead of
-// all the text at the end.
 val LIVE_VOICE_TYPING = SettingsKey(
     key = booleanPreferencesKey("live_voice_typing"),
     default = true
 )
 
-// One short buzz when the mic is actually giving audio, so you know when to start talking.
 val BUZZ_WHEN_LISTENING = SettingsKey(
     key = booleanPreferencesKey("buzz_when_listening"),
     default = true

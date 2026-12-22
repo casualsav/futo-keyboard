@@ -7,16 +7,14 @@ description: >
 runs:
   using: composite
   steps:
-    # ubuntu-latest ships several JDKs; FUTO builds with 17.
     - name: Use JDK 17
       shell: bash
       run: |
         echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
         echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
 
-    # FUTO's swipe models sit in LFS inside submodules. Without `git lfs install --local` in each
-    # submodule, `git lfs pull` skips the checkout and the models ship as 132-byte pointer stubs,
-    # which crash the keyboard on the first swipe.
+    # Without `git lfs install --local` in each submodule, `git lfs pull` leaves the swipe models as
+    # pointer stubs, which crash the keyboard on the first swipe.
     - name: Fetch large files in submodules
       shell: bash
       run: |
@@ -28,7 +26,6 @@ runs:
     - name: Check the Gradle wrapper is a real Gradle release
       uses: gradle/actions/wrapper-validation@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
 
-    # Caches Gradle's downloads and build cache between runs, which saves most of a build's time.
     - name: Cache Gradle
       uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
 

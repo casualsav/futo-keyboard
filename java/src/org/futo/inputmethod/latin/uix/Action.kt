@@ -38,7 +38,7 @@ import java.util.Locale
 interface ActionInputTransaction {
     val textContext: TextContext
 
-    /** A wider look around the cursor, read only when learning from voice edits is on. */
+    /** Null unless learning from voice edits is on. */
     val learningContext: TextContext? get() = null
     fun updatePartial(text: String)
     fun commit(text: String)
@@ -89,7 +89,7 @@ interface KeyboardManagerForAction {
     fun announce(s: String)
     fun getActiveLocales(): List<Locale>
 
-    /** Whether the dictionary has [word] in lowercase rather than as a name; null without one. */
+    /** Null when no dictionary is loaded. */
     fun isUsuallyLowercase(word: String): Boolean?
 
     fun overrideInputConnection(inputConnection: InputConnection, editorInfo: EditorInfo)
