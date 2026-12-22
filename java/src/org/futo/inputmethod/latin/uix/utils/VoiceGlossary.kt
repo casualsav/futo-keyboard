@@ -16,7 +16,8 @@ object VoiceGlossary {
     const val TOKEN_BUDGET = 190
 
     /** Words Whisper should hear as words in spoken-punctuation mode, so "comma" isn't heard as "Kama". */
-    val SPOKEN_PUNCTUATION_WORDS = listOf("exclamation point", "question mark", "colon", "period", "comma")
+    val SPOKEN_PUNCTUATION_WORDS =
+        listOf("new paragraph", "new line", "exclamation point", "question mark", "colon", "period", "comma")
 
     /**
      * A conservative token count for [word] plus its ", " separator. Whisper's tokenizer averages

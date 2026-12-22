@@ -147,7 +147,9 @@ private class VoiceInputActionWindow(
     private fun sanitizeForInput(text: String): String =
         ModelOutputSanitizer.sanitize(
             if (liveTyping) text else VoiceEditTracker.applyFixes(context, text, spokenPunctuationOnly),
-            startContext, spokenPunctuationOnly, alreadyConverted = liveTyping)
+            startContext, spokenPunctuationOnly, alreadyConverted = liveTyping,
+            isOrdinaryWord = manager::isUsuallyLowercase)
+
     private fun loadSettings(): RecognizerViewSettings {
         val enableSound = context.getSetting(ENABLE_SOUND)
         val verboseFeedback = false//context.getSetting(VERBOSE_PROGRESS)
@@ -189,7 +191,8 @@ private class VoiceInputActionWindow(
                 convert = {
                     val fixed = VoiceEditTracker.applyFixes(context, it, spokenPunctuationOnly)
                     if (spokenPunctuationOnly) SpokenPunctuation.apply(fixed) else fixed
-                }
+                },
+                isOrdinaryWord = manager::isUsuallyLowercase
             ) else null
         )
     }

@@ -23,5 +23,7 @@ private val EMPTY_RESULTS = createBlankResultPermutations(
 )
 
 fun isBlankResult(result: String): Boolean {
-    return EMPTY_RESULTS.contains(result)
+    // Whisper writes its markers in any case ("[BLANK_AUDIO]"), but a capital "You" is the user's.
+    val isMarker = result.startsWith('[') || result.startsWith('(')
+    return EMPTY_RESULTS.contains(if (isMarker) result.lowercase() else result)
 }

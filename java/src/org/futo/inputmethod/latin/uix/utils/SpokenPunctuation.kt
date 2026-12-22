@@ -3,17 +3,21 @@ package org.futo.inputmethod.latin.uix.utils
 /**
  * Spoken-punctuation mode for voice input: the text carries only the punctuation the user
  * says aloud. Whisper punctuates on its own; [apply] removes every mark it wrote, then turns
- * spoken words ("comma", "period", "question mark", …) into marks.
+ * spoken words ("comma", "period", "question mark", …) into marks, and "new line" and
+ * "new paragraph" into line breaks.
  *
  * Pure Kotlin, no Android types, so it is unit-tested on the JVM.
  */
 object SpokenPunctuation {
     /** Spoken words and the mark each becomes; longer phrases are matched first. */
     private val SPOKEN = listOf(
+        "new paragraph" to "\n\n",
         "exclamation point" to "!",
         "exclamation mark" to "!",
         "question mark" to "?",
         "full stop" to ".",
+        "new line" to "\n",
+        "newline" to "\n",
         "semicolon" to ";",
         "period" to ".",
         "comma" to ",",
@@ -53,9 +57,10 @@ object SpokenPunctuation {
     private val MODEL_PUNCTUATION_RE =
         Regex("""(?<!\d)[.,:]|[.,:](?!\d)|[;!?¿¡…"“”„«»]|(?<=\s)[-–—]+(?=\s|$)|^[-–—]+(?=\s)""")
 
-    private val MULTI_SPACE_RE = Regex("""\s{2,}""")
-    private val SPACE_BEFORE_MARK_RE = Regex("""\s+([.,;:!?])""")
-    private val SENTENCE_START_RE = Regex("""([.!?]\s+)(\p{Ll})""")
+    private val WHITESPACE_RE = Regex("""\s+""")
+    private val SPACES_AROUND_NEW_LINE_RE = Regex("""[^\S\n]*\n[^\S\n]*""")
+    private val SPACE_BEFORE_MARK_RE = Regex("""[^\S\n]+([.,;:!?])""")
+    private val SENTENCE_START_RE = Regex("""([.!?]\s+|\n)(\p{Ll})""")
     private val PRONOUN_I_RE = Regex("""^I(?:'(?:m|ll|ve|d))?$""")
 
     fun apply(text: String): String {
@@ -64,16 +69,16 @@ object SpokenPunctuation {
             val word = m.groupValues[1]
             m.value.dropLast(word.length) + lowerUnlessKept(word)
         }
-        val stripped = MODEL_PUNCTUATION_RE.replace(unCapitalised, "").replace(MULTI_SPACE_RE, " ").trim()
+        val stripped = MODEL_PUNCTUATION_RE.replace(unCapitalised, "").replace(WHITESPACE_RE, " ").trim()
         val marked = SPOKEN_RE.replace(stripped) { m ->
             val words = m.groupValues[1].lowercase().split(Regex("""\s+""")).joinToString(" ")
             if (isUsedAsAWord(stripped, m.range)) m.value
             else " " + MARK_BY_WORDS.getValue(words)
         }
         return marked
+            .replace(SPACES_AROUND_NEW_LINE_RE, "\n")
             .replace(SPACE_BEFORE_MARK_RE, "$1")
-            .replace(MULTI_SPACE_RE, " ")
-            .trim()
+            .trim(' ')
             .replace(SENTENCE_START_RE) { it.groupValues[1] + it.groupValues[2].uppercase() }
     }
 

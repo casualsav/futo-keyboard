@@ -439,6 +439,9 @@ class UixActionKeyboardManager(val uixManager: UixManager, val latinIME: LatinIM
         AudioAndHapticFeedbackManager.getInstance().performHapticAndAudioFeedback(code, view)
     }
 
+    override fun isUsuallyLowercase(word: String): Boolean? =
+        latinIME.imeManager.isUsuallyLowercase(word)
+
     override fun getActiveLocales(): List<Locale> {
         return RichInputMethodManager.getInstance().currentSubtypeLocales
     }

@@ -283,6 +283,9 @@ class CorrectionBook {
     }
 
     private fun isActive(from: String, to: String, times: Int, byTarget: Map<String, Int>): Boolean {
+        // One everyday word for another ("there" -> "their") depends on the sentence, so it is
+        // never replaced everywhere, however often it was fixed by hand.
+        if (from in LiveSegmenter.COMMON_WORDS) return false
         val keptTimes = kept[from] ?: 0
         if (times >= MIN_TIMES && times > keptTimes) return true
         // Grouped by correction: Whisper hears "comma" as "Donald" once and "Donna" the next

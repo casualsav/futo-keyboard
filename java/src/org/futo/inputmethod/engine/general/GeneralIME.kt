@@ -106,6 +106,8 @@ class GeneralIME(val helper: IMEHelper) : IMEInterface, WordLearner, SuggestionS
             false /* isNeededForSpellChecking */
         )
 
+    fun isUsuallyLowercase(word: String): Boolean? = dictionaryFacilitator.isUsuallyLowercase(word)
+
     private val inputLogic: InputLogic = InputLogic(
         helper, this, dictionaryFacilitator,
         this

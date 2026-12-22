@@ -166,6 +166,10 @@ class IMEManager(
         service.deferSetSetting(service, ImesEverUsedWithDictionaryPersonalization.key, emptySet())
     }
 
+    /** See [org.futo.inputmethod.latin.DictionaryFacilitator.isUsuallyLowercase]. */
+    fun isUsuallyLowercase(word: String): Boolean? =
+        (imes[IMEKind.General] as? GeneralIME)?.isUsuallyLowercase(word)
+
     private var currentActionInputTransactionIME: ActionInputTransactionIME? = null
     fun createInputTransaction(): ActionInputTransaction {
         if(currentActionInputTransactionIME != null) {

@@ -25,11 +25,13 @@ import com.konovalov.vad.config.Mode
 import com.konovalov.vad.config.Model
 import com.konovalov.vad.config.SampleRate
 import com.konovalov.vad.models.VadModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import org.futo.voiceinput.shared.ggml.InferenceCancelledException
 import org.futo.voiceinput.shared.ggml.InvalidModelException
@@ -103,12 +105,30 @@ private const val LIVE_MIN_PIECE_SAMPLES = 16000
 private const val LIVE_MAX_PIECE_SAMPLES = 16000 * 15
 private const val LIVE_MIN_FINAL_SAMPLES = 16000 * 3 / 10
 
+// After a tap to stop, the last piece's transcript is used as it is when no voice was heard since
+// and it ended less than this long ago. After longer the rest is transcribed all the same, in case
+// it holds soft speech that the voice detection missed.
+private const val LIVE_TRUSTED_TAIL_SAMPLES = 16000
+
+// 30 ms frames of voice it takes to count as the user having talked, so a knock or a door doesn't
+// start the auto-stop countdown while they are still thinking.
+private const val MIN_VOICE_FRAMES = 4
+
+// With auto-stop on, the mic closes by itself when nobody has said anything for this long.
+private const val NOBODY_TALKED_SAMPLES = 16000 * 30
+
+// How long to wait, after a tap to stop, for the recording loop to take in what the mic has
+// already heard before the mic is stopped for it.
+private const val STOP_WAIT_MS = 300L
+
 /**
  * Live voice typing. [convert] turns a raw transcript into the text to type (spoken punctuation);
  * the result passed to [AudioRecognizerListener.finished] is then already converted.
+ * [isOrdinaryWord]: see [LiveSegmenter.continueSentence].
  */
 data class LiveTranscriptionSettings(
-    val convert: (String) -> String
+    val convert: (String) -> String,
+    val isOrdinaryWord: (String) -> Boolean? = { null }
 )
 
 data class RecordingSettings(
@@ -137,7 +157,7 @@ class AudioRecognizer(
     private val listener: AudioRecognizerListener,
     private val settings: AudioRecognizerSettings
 ) {
-    private var isRecording = false
+    @Volatile private var isRecording = false
     private var recorder: AudioRecord? = null
     private var noiseSuppressor: NoiseSuppressor? = null
 
@@ -155,8 +175,8 @@ class AudioRecognizer(
 
     private var floatSamples: FloatBuffer = FloatBuffer.allocate(16000 * 30)
 
-    // End of the last 100 ms chunk the VAD heard speech in (or that the VAD did not check), and
-    // whether the recording ended on auto-stop. Used to cut the trailing silence; see runModel.
+    // End of the last 100 ms chunk a voice was heard in, and whether the recording ended on
+    // auto-stop. Used to cut the trailing silence; see speechEnd.
     private var lastSpeechEndSample = 0
     private var stoppedOnSilence = false
     private var recorderJob: Job? = null
@@ -175,7 +195,7 @@ class AudioRecognizer(
     // is where the newest transcribed piece ended. Both are written only by the live pieces and
     // the final run, which never overlap; the recording loop reads them.
     private val liveSettings = settings.liveTranscription
-    private var segmenter: LiveSegmenter? = liveSettings?.let { LiveSegmenter(it.convert) }
+    private var segmenter: LiveSegmenter? = liveSettings?.let { LiveSegmenter(it.isOrdinaryWord, it.convert) }
     @Volatile private var liveAudioStart = 0
     @Volatile private var lastLiveRunEnd = -1
     private var liveJob: Job? = null
@@ -424,16 +444,58 @@ class AudioRecognizer(
         // soft or noise-filtered speech that the VAD misses doesn't end the recording.
         val voiceEnergy = VoiceEnergy()
         var framesSinceVoice = 0
+        var voiceFrames = 0
 
         val samples = ShortArray(1600)
         // Some mics give silent (all zero) buffers while they warm up.
         var heardRealAudio = false
         var chunksSinceSilencingCheck = 0
+        // Not 0 when the user switched to another mic while dictating.
+        val startPosition = floatSamples.position()
+
+        // Takes in the first [n] of [samples]: listens for a voice and keeps the audio.
+        fun takeIn(n: Int) {
+            var hadVoice = vad == null
+            for (i in 0 until n) {
+                if (vad != null) {
+                    vadSampleBuffer.put(samples[i])
+                    if (!vadSampleBuffer.hasRemaining()) {
+                        val isSpeech = vad.isSpeech(vadSampleBuffer.array())
+                        val isLoudVoice = voiceEnergy.isVoice(vadSampleBuffer.array())
+                        vadSampleBuffer.clear()
+
+                        if (!isSpeech) {
+                            numConsecutiveNonSpeech++
+                            numConsecutiveSpeech = 0
+                        } else {
+                            numConsecutiveNonSpeech = 0
+                            numConsecutiveSpeech++
+                        }
+
+                        if (isSpeech || isLoudVoice) {
+                            framesSinceVoice = 0
+                            voiceFrames++
+                            hadVoice = true
+                        } else {
+                            framesSinceVoice++
+                        }
+                    }
+                }
+                floatSamples.put(samples[i].toFloat() / Short.MAX_VALUE.toFloat())
+            }
+            if (hadVoice) lastSpeechEndSample = floatSamples.position()
+        }
+
+        fun hasRoomFor(n: Int) = floatSamples.remaining() >= n || expandSpaceIfAllowed()
 
         while (isRecording) {
             yield()
             val nRead = recorder.read(samples, 0, 1600, AudioRecord.READ_BLOCKING)
-            if (nRead <= 0) break
+            if (nRead <= 0) {
+                // The mic failed mid-dictation: type what was said so far.
+                stopByItself()
+                return
+            }
             yield()
 
             // Another app has the mic: Android sends silence. Nothing of it is kept or counted
@@ -447,66 +509,29 @@ class AudioRecognizer(
                 heardRealAudio = false
                 framesSinceVoice = 0
                 withContext(Dispatchers.Main) {
-                    if (wasHearing) listener.micTaken()
-                    listener.updateMagnitude(0.0f, MagnitudeState.MIC_IN_USE)
+                    if (isRecording) {
+                        if (wasHearing) listener.micTaken()
+                        listener.updateMagnitude(0.0f, MagnitudeState.MIC_IN_USE)
+                    }
                 }
                 continue
             }
 
-            var isRunningOutOfSpace = (floatSamples.remaining() < nRead.coerceAtLeast(1600)) && !expandSpaceIfAllowed()
+            val isRunningOutOfSpace = !hasRoomFor(nRead.coerceAtLeast(1600))
 
-            val hasNotTalkedRecently = hasTalked && (framesSinceVoice > AUTO_STOP_SILENCE_FRAMES) && useVAD
-            if (isRunningOutOfSpace || hasNotTalkedRecently) {
-                stoppedOnSilence = hasNotTalkedRecently && !isRunningOutOfSpace
-                yield()
-                withContext(Dispatchers.Main) {
-                    listener.stoppedListening()
-                    finish()
-                }
+            val hasNotTalkedRecently = useVAD && if (hasTalked) {
+                framesSinceVoice > AUTO_STOP_SILENCE_FRAMES
+            } else {
+                floatSamples.position() - startPosition > NOBODY_TALKED_SAMPLES
+            }
+            if (isRunningOutOfSpace || (hasNotTalkedRecently && isRecording)) {
+                stoppedOnSilence = !isRunningOutOfSpace
+                stopByItself()
                 return
             }
 
-            // Run VAD (also when only live voice typing needs it, to find pauses)
-            var chunkHadSpeech = false
-            if(vad != null) {
-                var remainingSamples = nRead
-                var offset = 0
-                while (remainingSamples > 0) {
-                    if (!vadSampleBuffer.hasRemaining()) {
-                        val isSpeech = vad.isSpeech(vadSampleBuffer.array())
-                        val isLoudVoice = voiceEnergy.isVoice(vadSampleBuffer.array())
-                        vadSampleBuffer.clear()
-                        vadSampleBuffer.rewind()
-
-                        if (!isSpeech) {
-                            numConsecutiveNonSpeech++
-                            numConsecutiveSpeech = 0
-                        } else {
-                            numConsecutiveNonSpeech = 0
-                            numConsecutiveSpeech++
-                        }
-
-                        if (isSpeech || isLoudVoice) {
-                            framesSinceVoice = 0
-                            chunkHadSpeech = true
-                        } else {
-                            framesSinceVoice++
-                        }
-                    }
-
-                    val samplesToRead = min(min(remainingSamples, 480), vadSampleBuffer.remaining())
-                    for (i in 0 until samplesToRead) {
-                        vadSampleBuffer.put(
-                            samples[offset]
-                        )
-                        offset += 1
-                        remainingSamples -= 1
-                    }
-                }
-            }
-
-            floatSamples.put(samples.sliceArray(0 until nRead).map { it.toFloat() / Short.MAX_VALUE.toFloat() }.toFloatArray())
-            if (chunkHadSpeech) lastSpeechEndSample = floatSamples.position()
+            takeIn(nRead)
+            if (!isRecording) break
 
             if (!heardRealAudio && hasRealAudio(samples, nRead)) {
                 heardRealAudio = true
@@ -522,11 +547,13 @@ class AudioRecognizer(
                 numConsecutiveSpeech = 0
                 numConsecutiveNonSpeech = 0
                 framesSinceVoice = 0
+                voiceFrames = 0
             }
 
             val rms = sqrt(samples.sumOf { (it.toFloat() / Short.MAX_VALUE.toFloat()).pow(2).toDouble() } / samples.size).toFloat()
 
-            if (startSoundPassed && ((rms > 0.01) || (numConsecutiveSpeech > 8))) {
+            val heardVoice = vad == null || voiceFrames >= MIN_VOICE_FRAMES
+            if (startSoundPassed && ((rms > 0.01 && heardVoice) || (numConsecutiveSpeech > 8))) {
                 hasTalked = true
             }
 
@@ -560,7 +587,7 @@ class AudioRecognizer(
 
             yield()
             withContext(Dispatchers.Main) {
-                listener.updateMagnitude(magnitude, state)
+                if (isRecording) listener.updateMagnitude(magnitude, state)
             }
 
             // Skip ahead as much as possible, in case we are behind (taking more than
@@ -570,23 +597,32 @@ class AudioRecognizer(
                 val nRead2 = recorder.read(
                     samples, 0, 1600, AudioRecord.READ_NON_BLOCKING
                 )
-                if (nRead2 > 0) {
-                    if (floatSamples.remaining() < nRead2 && !expandSpaceIfAllowed()) {
-                        yield()
-                        withContext(Dispatchers.Main) {
-                            finish()
-                        }
-                        break
-                    }
-                    floatSamples.put(samples.sliceArray(0 until nRead2).map { it.toFloat() / Short.MAX_VALUE.toFloat() }.toFloatArray())
-                    // The VAD doesn't see samples read while catching up, so keep them.
-                    lastSpeechEndSample = floatSamples.position()
-                } else {
-                    break
+                if (nRead2 <= 0) break
+                if (!hasRoomFor(nRead2)) {
+                    stopByItself()
+                    return
                 }
+                takeIn(nRead2)
             }
         }
-        println("isRecording loop exited")
+
+        // Stopped by hand: also take in what the mic had already heard, so the last word is whole.
+        while (!micSilenced) {
+            val n = recorder.read(samples, 0, 1600, AudioRecord.READ_NON_BLOCKING)
+            if (n <= 0 || !hasRoomFor(n)) break
+            takeIn(n)
+        }
+    }
+
+    /** Ends the recording from the recording loop: on silence, a full buffer or a failed mic. */
+    private suspend fun stopByItself() {
+        yield()
+        withContext(Dispatchers.Main) {
+            if (isRecording) {
+                listener.stoppedListening()
+                finish()
+            }
+        }
     }
 
     private fun isSilencedNow(recorder: AudioRecord): Boolean {
@@ -631,7 +667,7 @@ class AudioRecognizer(
         return false
     }
 
-        private fun createVad(): VadModel {
+    private fun createVad(): VadModel {
         return Vad.builder().setModel(Model.WEB_RTC_GMM).setMode(Mode.VERY_AGGRESSIVE)
             .setFrameSize(FrameSize.FRAME_SIZE_480).setSampleRate(SampleRate.SAMPLE_RATE_16K)
             .setSpeechDurationMs(150).setSilenceDurationMs(300).build()
@@ -690,7 +726,7 @@ class AudioRecognizer(
     }
 
     private fun startRecording() {
-        segmenter = liveSettings?.let { LiveSegmenter(it.convert) }
+        segmenter = liveSettings?.let { LiveSegmenter(it.isOrdinaryWord, it.convert) }
         liveAudioStart = 0
         lastLiveRunEnd = -1
         livePauseHandled = false
@@ -765,30 +801,56 @@ class AudioRecognizer(
 
     private suspend fun runLivePiece(samples: FloatArray, end: Int, keepAll: Boolean) {
         loadModelJob?.join()
-        val raw = try {
-            modelRunner.run(
-                samples,
-                settings.modelRunConfiguration,
-                decodingConfiguration,
-                quietCallback
-            ).trim()
-        } catch (e: InferenceCancelledException) {
-            return
-        } catch (e: Exception) {
-            // A piece that fails says nothing new: the preview stays and the next piece or the
-            // final pass covers this audio again.
-            e.printStackTrace()
-            return
-        }
+        // A piece that fails or comes back empty says nothing new: the preview stays and the next
+        // piece or the final pass covers this audio again.
+        val raw = transcribeOrNull(samples, quietCallback) ?: return
+        if (raw.isEmpty() && !keepAll) return
         val seg = segmenter ?: return
-        val result = seg.onPiece(if (isBlankResult(raw)) "" else raw, final = keepAll)
-        lastLiveRunEnd = end
-        if (result.advanceAudioStart) liveAudioStart = end
+        val result = seg.onPiece(raw, final = keepAll)
+        if (result.keptShown && lastLiveRunEnd > liveAudioStart) {
+            // Only the audio behind the text already shown is settled; the rest is still to do.
+            liveAudioStart = lastLiveRunEnd
+        } else {
+            lastLiveRunEnd = end
+            if (result.advanceAudioStart) liveAudioStart = end
+        }
 
         val committed = seg.committed
         val display = seg.display()
         withContext(Dispatchers.Main) {
             listener.liveText(committed, display)
+        }
+    }
+
+    /** The transcript of [samples], "" when Whisper heard nothing, or null when it failed. */
+    private suspend fun transcribeOrNull(samples: FloatArray, callback: ModelInferenceCallback): String? {
+        val raw = try {
+            modelRunner.run(
+                samples,
+                settings.modelRunConfiguration,
+                decodingConfiguration,
+                callback
+            ).trim()
+        } catch (e: InferenceCancelledException) {
+            throw CancellationException("Transcribing was cancelled")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("AudioRecognizer", "Transcribing failed", e)
+            return null
+        }
+        return if (isBlankResult(raw)) "" else raw
+    }
+
+    /** Where the audio worth transcribing ends: after auto-stop, soon after the last voice. */
+    private fun speechEnd(): Int {
+        // Only after auto-stop: about two seconds of silence were heard at the end, so cutting it
+        // can't lose speech. A recording the user stopped by hand is sent whole.
+        val recordedSamples = floatSamples.position()
+        return if (stoppedOnSilence && lastSpeechEndSample > 0) {
+            min(recordedSamples, lastSpeechEndSample + SILENCE_KEPT_AFTER_SPEECH_SAMPLES)
+        } else {
+            recordedSamples
         }
     }
 
@@ -798,53 +860,48 @@ class AudioRecognizer(
         loadModelJob?.join()
 
         val start = liveAudioStart
-        val recordedSamples = floatSamples.position()
-        val endSample = if (stoppedOnSilence && lastSpeechEndSample > 0) {
-            min(recordedSamples, lastSpeechEndSample + SILENCE_KEPT_AFTER_SPEECH_SAMPLES)
-        } else {
-            recordedSamples
-        }
-        val noNewSpeech = lastSpeechEndSample <= max(start, lastLiveRunEnd)
+        val endSample = speechEnd()
+        val settledEnd = max(start, lastLiveRunEnd)
+        val noNewSpeech = lastSpeechEndSample <= settledEnd
+        val pieceCoversIt = lastLiveRunEnd >= start &&
+                (stoppedOnSilence || endSample - lastLiveRunEnd < LIVE_TRUSTED_TAIL_SAMPLES)
+        val nothingSaid = stoppedOnSilence && lastSpeechEndSample == 0
 
-        if (stoppedOnSilence && lastLiveRunEnd >= start && noNewSpeech) {
-            // Auto-stop after a pause the last piece already covered: its transcript stands.
+        if (nothingSaid || (noNewSpeech && pieceCoversIt)) {
+            // Stopped in a pause the last piece already covered: its transcript stands.
             seg.keepPending()
         } else if (endSample - start < LIVE_MIN_FINAL_SAMPLES) {
             seg.keepPending()
         } else {
-            val samples = floatSamples.array().sliceArray(start until endSample)
-            val finalCallback = object : ModelInferenceCallback {
-                override fun updateStatus(state: InferenceState) {
-                    listener.decodingStatus(state)
-                }
-                override fun languageDetected(language: Language) {
-                    listener.languageDetected(language)
-                }
-                // Whisper's token-by-token partials start over from the start of the piece, so
-                // showing them would make the preview shrink and grow back. The preview from the
-                // last piece stays on screen until the final text replaces it.
-                override fun partialResult(string: String) {}
+            val raw = transcribeOrNull(floatSamples.array().sliceArray(start until endSample), finalCallback)
+            // When the final pass fails, what was shown is typed as it is.
+            val keptShown = if (raw == null) {
+                seg.keepPending()
+                true
+            } else {
+                seg.onPiece(raw, final = true).keptShown
             }
-            val raw = try {
-                modelRunner.run(
-                    samples,
-                    settings.modelRunConfiguration,
-                    decodingConfiguration,
-                    finalCallback
-                ).trim()
-            } catch (e: InferenceCancelledException) {
-                yield()
-                return
-            } catch (e: Exception) {
-                // The final pass failed: what was shown is typed as it is.
-                e.printStackTrace()
-                null
+            // What was shown ends where the last piece did, so words said since then are only in
+            // the audio: transcribe just those and add them.
+            if (keptShown && settledEnd > start && endSample - settledEnd >= LIVE_MIN_FINAL_SAMPLES) {
+                transcribeOrNull(floatSamples.array().sliceArray(settledEnd until endSample), finalCallback)
+                    ?.let { seg.onPiece(it, final = true) }
             }
-            if (raw == null) seg.keepPending()
-            else seg.onPiece(if (isBlankResult(raw)) "" else raw, final = true)
         }
 
-        val text = seg.committed
+        finishWith(seg.committed)
+    }
+
+    // Whisper's token-by-token partials start over from the start of the piece, so showing them
+    // would make the preview shrink and grow back. The preview from the last piece stays on screen
+    // until the final text replaces it.
+    private val finalCallback: ModelInferenceCallback = object : ModelInferenceCallback {
+        override fun updateStatus(state: InferenceState) = runnerCallback.updateStatus(state)
+        override fun languageDetected(language: Language) = runnerCallback.languageDetected(language)
+        override fun partialResult(string: String) {}
+    }
+
+    private suspend fun finishWith(text: String) {
         yield()
         lifecycleScope.launch {
             withContext(Dispatchers.Main) {
@@ -867,15 +924,7 @@ class AudioRecognizer(
             }
         }
 
-        // Only after auto-stop: the VAD then heard over a second of silence at the end, so cutting
-        // it can't lose speech. A recording the user stopped by hand is sent whole.
-        val recordedSamples = floatSamples.position()
-        val endSample = if (stoppedOnSilence && lastSpeechEndSample > 0) {
-            min(recordedSamples, lastSpeechEndSample + SILENCE_KEPT_AFTER_SPEECH_SAMPLES)
-        } else {
-            recordedSamples
-        }
-        val floatArray = floatSamples.array().sliceArray(0 until endSample)
+        val floatArray = floatSamples.array().sliceArray(0 until speechEnd())
 
         yield()
         val outputText = try {
@@ -890,33 +939,23 @@ class AudioRecognizer(
             return
         }
 
-        val text = when {
-            isBlankResult(outputText) -> ""
-            else -> outputText
-        }
-
-        yield()
-        lifecycleScope.launch {
-            withContext(Dispatchers.Main) {
-                yield()
-                listener.finished(text)
-            }
-        }
+        finishWith(if (isBlankResult(outputText)) "" else outputText)
     }
 
     private fun onFinishRecording() {
-        recorderJob?.cancel()
-
         if (!isRecording) {
             throw IllegalStateException("Should not call onFinishRecording when not recording")
         }
 
+        // The recording loop sees this, takes in what the mic has already heard, and ends.
         isRecording = false
-        recorder?.stop()
 
         listener.processing()
 
         modelJob = lifecycleScope.launch {
+            withTimeoutOrNull(STOP_WAIT_MS) { recorderJob?.join() }
+            recorder?.stop()
+            recorderJob?.join()
             withContext(Dispatchers.Default) {
                 runModel()
             }

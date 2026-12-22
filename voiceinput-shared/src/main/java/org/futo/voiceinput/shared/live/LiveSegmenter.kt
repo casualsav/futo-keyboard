@@ -14,9 +14,14 @@ package org.futo.voiceinput.shared.live
  * known where in the audio the mark was said), the next transcript covers those words again, and
  * the marks already kept are skipped in it, so nothing is typed twice.
  *
+ * [isOrdinaryWord] looks a word up in the dictionary; see [continueSentence].
+ *
  * Pure Kotlin, no Android types, so it is unit-tested on the JVM.
  */
-class LiveSegmenter(private val convert: (String) -> String) {
+class LiveSegmenter(
+    private val isOrdinaryWord: (String) -> Boolean? = { null },
+    private val convert: (String) -> String
+) {
     /** Text kept for good, already converted, in the order it was said. */
     var committed: String = ""
         private set
@@ -28,15 +33,18 @@ class LiveSegmenter(private val convert: (String) -> String) {
     /** Text kept from the audio since the current audio start; skipped in the next transcript. */
     private var keptFromCurrentAudio = ""
 
-    /** What [onPiece] decided. */
-    data class Result(val advanceAudioStart: Boolean)
+    /**
+     * What [onPiece] decided. [keptShown]: the transcript was too poor to use and the text already
+     * shown was kept, so words said after that text are still only in the audio.
+     */
+    data class Result(val advanceAudioStart: Boolean, val keptShown: Boolean = false)
 
     /**
      * Takes the transcript of the audio from the current audio start to a pause.
      * [final]: the last piece, or a piece grown too long; everything in it is kept.
      */
     fun onPiece(rawText: String, final: Boolean = false): Result {
-        val text = skipKept(convert(rawText).trim(), keptFromCurrentAudio)
+        val text = skipKept(convert(rawText).trimSpaces(), keptFromCurrentAudio)
 
         if (final) {
             // The last pass covers the words already shown as the preview. When it comes back
@@ -45,9 +53,9 @@ class LiveSegmenter(private val convert: (String) -> String) {
             // dictation is never lost at the end.
             if (pending.isNotEmpty() && lostMostOf(pending, text)) {
                 keepPending()
-                return Result(advanceAudioStart = true)
+                return Result(advanceAudioStart = true, keptShown = true)
             }
-            committed = join(committed, text)
+            committed = join(isOrdinaryWord, committed, text)
             pending = ""
             keptFromCurrentAudio = ""
             return Result(advanceAudioStart = true)
@@ -63,16 +71,16 @@ class LiveSegmenter(private val convert: (String) -> String) {
             return Result(advanceAudioStart = false)
         }
 
-        val kept = text.substring(0, lastMarkEnd).trim()
-        val rest = text.substring(lastMarkEnd).trim()
-        committed = join(committed, kept)
+        val kept = text.substring(0, lastMarkEnd).trimSpaces()
+        val rest = text.substring(lastMarkEnd).trimSpaces()
+        committed = join(isOrdinaryWord, committed, kept)
         pending = rest
 
         return if (rest.isEmpty()) {
             keptFromCurrentAudio = ""
             Result(advanceAudioStart = true)
         } else {
-            keptFromCurrentAudio = join(keptFromCurrentAudio, kept)
+            keptFromCurrentAudio = join(isOrdinaryWord, keptFromCurrentAudio, kept)
             Result(advanceAudioStart = false)
         }
     }
@@ -82,23 +90,20 @@ class LiveSegmenter(private val convert: (String) -> String) {
      * kept whole without transcribing again.
      */
     fun keepPending() {
-        committed = join(committed, pending)
+        committed = join(isOrdinaryWord, committed, pending)
         pending = ""
         keptFromCurrentAudio = ""
     }
 
     /** Committed text and preview together, as it should read on screen. */
-    fun display(): String = join(committed, pending)
+    fun display(): String = join(isOrdinaryWord, committed, pending)
 
     companion object {
-        private const val MARKS = ".,;:!?"
-        private val SENTENCE_END = Regex("""[.!?]["”»)\]]*$""")
+        /** A spoken new line counts as a mark: what comes before it is final. */
+        private const val MARKS = ".,;:!?\n"
+        private val SENTENCE_END = Regex("""([.!?]["”»)\]]*|\n)$""")
 
-        /**
-         * Common words that Whisper capitalises only because they start a piece. After a comma
-         * they're lowercased; any other word keeps Whisper's capital, so a name ("Sal") or a
-         * place stays capitalised.
-         */
+        /** Everyday words, lowercased mid-sentence without looking them up. */
         val COMMON_WORDS = setOf(
             "a", "about", "above", "actually", "after", "again", "against", "all", "almost",
             "already", "also", "although", "always", "am", "an", "and", "another", "any",
@@ -172,19 +177,19 @@ class LiveSegmenter(private val convert: (String) -> String) {
          * and the words after it still come through.
          */
         fun skipKept(text: String, kept: String): String {
-            if (kept.isBlank()) return text
+            if (kept.isEmpty()) return text
             val keptWords = WORD.findAll(kept).count()
-            if (keptWords == 0) return text
             val n = countMarks(kept)
             val byMarks = markIndex(text, n)
             if (byMarks >= 0) {
                 val wordsBefore = WORD.findAll(text.substring(0, byMarks)).count()
-                if (kotlin.math.abs(wordsBefore - keptWords) <= 2) return text.substring(byMarks + 1).trim()
+                if (kotlin.math.abs(wordsBefore - keptWords) <= 2) return text.substring(byMarks + 1).trimSpaces()
             }
+            if (keptWords == 0) return text
             val match = WORD.findAll(text).drop(keptWords - 1).firstOrNull() ?: return ""
             var end = match.range.last + 1
             while (end < text.length && isMarkAt(text, end)) end++
-            return text.substring(end).trim()
+            return text.substring(end).trimSpaces()
         }
 
         /** Index of the [n]th mark in [text], or -1. */
@@ -213,29 +218,40 @@ class LiveSegmenter(private val convert: (String) -> String) {
             return ""
         }
 
+        private fun String.trimSpaces(): String = trim { it.isWhitespace() && it != '\n' }
+
         /**
-         * [next] after [previous] with one space, capitalised after a sentence end. Otherwise a
-         * common word is lowercased (Whisper capitalises the start of every piece), and "I", its
-         * contractions, words in all caps and any other word (likely a name) keep their capital.
+         * [text] as it reads in the middle of a sentence. Whisper capitalises the start of every
+         * piece, so an ordinary word loses that capital, while "I", its contractions, words with
+         * other capitals in them and names keep theirs. [isOrdinaryWord] says whether the dictionary has the word in
+         * lowercase, or null when there is no dictionary to ask; [lowercaseUnknown] decides then.
          */
-        private fun isCommonWord(text: String): Boolean {
-            val word = FIRST_WORD.find(text)?.value?.lowercase()?.replace('’', '\'') ?: return false
-            return word in COMMON_WORDS
+        fun continueSentence(
+            text: String,
+            isOrdinaryWord: (String) -> Boolean?,
+            lowercaseUnknown: Boolean
+        ): String {
+            if (PRONOUN_I.containsMatchIn(text)) return text
+            val word = FIRST_WORD.find(text)?.value?.replace('’', '\'') ?: return text
+            if (word.drop(1).any { it.isUpperCase() }) return text
+            val ordinary = word.lowercase() in COMMON_WORDS || isOrdinaryWord(word) ?: lowercaseUnknown
+            return if (ordinary) text.replaceFirstChar { it.lowercaseChar() } else text
         }
 
-        fun join(previous: String, next: String): String {
-            val a = previous.trim()
-            val b = next.trim()
+        fun join(previous: String, next: String): String = join({ null }, previous, next)
+
+        /** [next] after [previous] with one space, capitalised after a sentence end. */
+        fun join(isOrdinaryWord: (String) -> Boolean?, previous: String, next: String): String {
+            val a = previous.trimSpaces()
+            val b = next.trimSpaces()
             if (a.isEmpty()) return b
             if (b.isEmpty()) return a
-            val fixed = when {
-                SENTENCE_END.containsMatchIn(a) -> b.replaceFirstChar { it.uppercaseChar() }
-                PRONOUN_I.containsMatchIn(b) -> b
-                b.length >= 2 && b[0].isUpperCase() && b[1].isUpperCase() -> b
-                isCommonWord(b) -> b.replaceFirstChar { it.lowercaseChar() }
-                else -> b
+            val fixed = if (SENTENCE_END.containsMatchIn(a)) {
+                b.replaceFirstChar { it.uppercaseChar() }
+            } else {
+                continueSentence(b, isOrdinaryWord, lowercaseUnknown = false)
             }
-            return if (fixed.first() in MARKS) a + fixed else "$a $fixed"
+            return if (fixed.first() in MARKS || a.last() == '\n') a + fixed else "$a $fixed"
         }
     }
 }

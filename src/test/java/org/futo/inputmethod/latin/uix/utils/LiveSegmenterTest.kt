@@ -1,5 +1,6 @@
 package org.futo.inputmethod.latin.uix.utils
 
+import org.futo.voiceinput.shared.whisper.isBlankResult
 import org.futo.voiceinput.shared.live.LiveSegmenter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -184,5 +185,47 @@ class LiveSegmenterTest {
         assertFalse(LiveSegmenter.lostMostOf("one two three four five", "one two three"))
         assertTrue(LiveSegmenter.lostMostOf("one", ""))
         assertFalse(LiveSegmenter.lostMostOf("", "anything"))
+    }
+
+    @Test
+    fun aMarkSaidFirstIsTypedOnce() {
+        val s = spoken()
+        s.onPiece("Comma and then")
+        s.onPiece("Comma and then we left", final = true)
+        assertEquals(", and then we left", s.committed)
+    }
+
+    @Test
+    fun theDictionarySaysWhichWordsLoseTheirCapital() {
+        val ordinary = { word: String -> word.lowercase() == "running" }
+        val s = LiveSegmenter(ordinary) { SpokenPunctuation.apply(it) }
+        s.onPiece("Thanks comma")
+        s.onPiece("Running late comma")
+        s.onPiece("Sal will send it")
+        assertEquals("Thanks, running late, Sal will send it", s.display())
+    }
+
+    @Test
+    fun aSpokenNewLineIsKeptAndTypedOnce() {
+        val s = spoken()
+        assertTrue(s.onPiece("Thanks new line").advanceAudioStart)
+        s.onPiece("New line see you")
+        s.onPiece("New line see you soon", final = true)
+        assertEquals("Thanks\n\nSee you soon", s.committed)
+    }
+
+    @Test
+    fun aRejectedFinalPassSaysSo() {
+        val s = LiveSegmenter { it }
+        s.onPiece("I went to the store and then I came back home")
+        assertTrue(s.onPiece("Thank you.", final = true).keptShown)
+        assertFalse(s.onPiece("And then I slept.", final = true).keptShown)
+        assertEquals("I went to the store and then I came back home and then I slept.", s.committed)
+    }
+
+    @Test
+    fun whispersOwnBlankMarkersAreBlankInAnyCase() {
+        assertTrue(isBlankResult("[BLANK_AUDIO]"))
+        assertFalse(isBlankResult("You"))
     }
 }

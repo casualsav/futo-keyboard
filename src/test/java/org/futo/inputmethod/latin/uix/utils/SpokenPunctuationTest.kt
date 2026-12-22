@@ -77,4 +77,14 @@ class SpokenPunctuationTest {
         assertEquals("first, second", SpokenPunctuation.apply("first comma second"))
         assertEquals("Are you coming?", SpokenPunctuation.apply("Are you coming question mark"))
     }
+
+    @Test
+    fun spokenNewLinesAndParagraphs() {
+        assertEquals(
+            "Hi Sam,\nThanks for the note.\n\nSee you soon",
+            SpokenPunctuation.apply("Hi Sam, comma, new line. Thanks for the note period. New paragraph. See you soon."),
+        )
+        assertEquals("Milk\nEggs", SpokenPunctuation.apply("Milk newline eggs"))
+        assertEquals("They have a new line of shoes", SpokenPunctuation.apply("They have a new line of shoes."))
+    }
 }

@@ -952,6 +952,29 @@ public class DictionaryFacilitatorImpl implements DictionaryFacilitator {
         return isValidWord(word, ALL_DICTIONARY_TYPES);
     }
 
+    @Override
+    @Nullable
+    public Boolean isUsuallyLowercase(final String word) {
+        final String lower = word.toLowerCase(getPrimaryLocale());
+        final String capital =
+                StringUtils.capitalizeFirstAndDowncaseRest(word, getPrimaryLocale());
+        boolean hasMainDictionary = false;
+        int lowerFreq = Dictionary.NOT_A_PROBABILITY;
+        int capitalFreq = Dictionary.NOT_A_PROBABILITY;
+        for (final DictionaryGroup group : mDictionaryGroups) {
+            for (final String type : new String[] {Dictionary.TYPE_USER, Dictionary.TYPE_CONTACTS}) {
+                final Dictionary own = group.getDict(type);
+                if (own != null && own.isValidWord(capital) && !own.isValidWord(lower)) return false;
+            }
+            final Dictionary main = group.getDict(Dictionary.TYPE_MAIN);
+            if (main == null || !main.isInitialized()) continue;
+            hasMainDictionary = true;
+            lowerFreq = Math.max(lowerFreq, main.getFrequency(lower));
+            capitalFreq = Math.max(capitalFreq, main.getFrequency(capital));
+        }
+        return hasMainDictionary ? lowerFreq > capitalFreq : null;
+    }
+
     private boolean isValidWord(final String word, final String[] dictionariesToCheck) {
         if (TextUtils.isEmpty(word)) {
             return false;
