@@ -164,6 +164,11 @@ class AudioRecognizer(
     private var stoppedOnSilence = false
     @Volatile private var hasTalked = false
     private var recorderJob: Job? = null
+
+    /** Waits for the recording on the old mic to end, then opens the new one. */
+    private var micSwitchJob: Job? = null
+    private val isSwitchingMic get() = micSwitchJob?.isActive == true
+
     private var modelJob: Job? = null
     private var loadModelJob: Job? = null
 
@@ -287,6 +292,7 @@ class AudioRecognizer(
     fun reset() {
         stopWatchingForSilencing()
         recorder?.stop()
+        micSwitchJob?.cancel()
         recorderJob?.cancel()
         releaseMic()
 
@@ -307,7 +313,7 @@ class AudioRecognizer(
     }
 
     fun finish() {
-        if(!isRecording) return
+        if(!isRecording && !isSwitchingMic) return
         onFinishRecording()
     }
 
@@ -316,7 +322,7 @@ class AudioRecognizer(
      * [AudioRecognizerListener.finished]. False when there is nothing to add.
      */
     fun finishAfterClosing(): Boolean {
-        if (isRecording) {
+        if (isRecording || isSwitchingMic) {
             val allShown = lastSpeechEndSample <= max(liveAudioStart, lastLiveRunEnd) && liveJob?.isActive != true
             if (!hasTalked || allShown) return false
             onFinishRecording()
@@ -710,8 +716,9 @@ class AudioRecognizer(
             }
         }
 
+        micSwitchJob?.cancel()
         if(recorderJob != null) {
-            lifecycleScope.launch {
+            micSwitchJob = lifecycleScope.launch {
                 recorderJob?.cancelAndJoin()
                 task()
             }
@@ -978,9 +985,10 @@ class AudioRecognizer(
     }
 
     private fun onFinishRecording() {
-        if (!isRecording) {
+        if (!isRecording && !isSwitchingMic) {
             throw IllegalStateException("Should not call onFinishRecording when not recording")
         }
+        micSwitchJob?.cancel()
 
         // The recording loop sees this, takes in what the mic has already heard, and ends.
         isRecording = false
