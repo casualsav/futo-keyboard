@@ -62,6 +62,12 @@ class LiveTextRecoveryTest {
     }
 
     @Test
+    fun languagesWrittenWithoutSpacesKeepTheirNewWords() {
+        assertEquals("元気ですか", LiveTextRecovery.remainder("こんにちは", "こんにちは元気ですか"))
+        assertEquals("元気ですか", LiveTextRecovery.afterSend("こんにちは", "こんにちは。元気ですか"))
+    }
+
+    @Test
     fun aNewLineIsNeitherLostNorTypedTwice() {
         assertEquals("\nBye", LiveTextRecovery.remainder("Hello", "Hello\nBye"))
         val left = LiveTextRecovery.leftInField("Hello\n", "", "Hello\n")

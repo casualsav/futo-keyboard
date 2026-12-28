@@ -122,11 +122,7 @@ class VoiceInputPersistentState(val manager: KeyboardManagerForAction) : Persist
     val soundPlayer: SoundPlayer? = if(ATLCompat.IsATL) null else SoundPlayer(manager.getContext())
     val userDictionaryObserver = UserDictionaryObserver(manager.getContext())
 
-    /** Transcribing the last words of a dictation whose window has closed. */
-    var finishingJob: Job? = null
-
     override suspend fun cleanUp() {
-        finishingJob?.join()
         modelManager.cleanUp()
     }
 
@@ -393,10 +389,7 @@ private class VoiceInputActionWindow(
             typesLate = true
             inputTransaction = manager.createLateInputTransaction()
             liveLeftInField = liveShown
-            recognizerView.value?.finishAfterClosing()?.let {
-                state.finishingJob = it
-                return CloseResult.Default
-            }
+            if (recognizerView.value?.finishAfterClosing() == true) return CloseResult.Default
         }
 
         recognizerView.value?.cancel()

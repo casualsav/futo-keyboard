@@ -1,5 +1,7 @@
 package org.futo.inputmethod.latin.uix.utils
 
+import java.lang.Character.UnicodeScript
+
 /**
  * Some apps restart the text field while live voice typing writes into it. The words shown so far
  * stay as plain text and later writes go nowhere, so voice typing takes the field again and writes
@@ -7,6 +9,14 @@ package org.futo.inputmethod.latin.uix.utils
  */
 object LiveTextRecovery {
     private val WORD = Regex("""[\p{L}\p{N}'’]+""")
+
+    private val UNSPACED_SCRIPTS = setOf(UnicodeScript.HAN, UnicodeScript.HIRAGANA,
+        UnicodeScript.KATAKANA, UnicodeScript.THAI, UnicodeScript.LAO, UnicodeScript.KHMER,
+        UnicodeScript.MYANMAR)
+
+    private fun Char.isUnspaced() = UnicodeScript.of(code) in UNSPACED_SCRIPTS
+
+    private fun Char.isInsideWord() = isLetterOrDigit() && !isUnspaced()
 
     /** Empty when the app cleared the field, so all of [shown] is written again. */
     fun leftInField(beforeCursor: String, afterCursor: String, shown: String): String {
@@ -20,7 +30,7 @@ object LiveTextRecovery {
     fun remainder(written: String, target: String): String {
         if (written.isEmpty()) return target
         val cleanCut = target.startsWith(written) && (target.length == written.length ||
-            !target[written.length].isLetterOrDigit() || !written.last().isLetterOrDigit())
+            !target[written.length].isInsideWord() || !written.last().isInsideWord())
         val rest = if (cleanCut) {
             target.substring(written.length)
         } else {
@@ -34,7 +44,8 @@ object LiveTextRecovery {
         }
         val trimmed = rest.trimStart { it.isWhitespace() && it != '\n' }
         if (trimmed.isEmpty()) return ""
-        val needsSpace = trimmed.first() !in ".,;:!?)]}\"”'’\n" && !written.last().isWhitespace()
+        val needsSpace = trimmed.first() !in ".,;:!?)]}\"”'’\n" && !written.last().isWhitespace() &&
+            !trimmed.first().isUnspaced()
         return if (needsSpace) " $trimmed" else trimmed
     }
 
@@ -42,7 +53,7 @@ object LiveTextRecovery {
     fun afterSend(sent: String, full: String): String {
         if (sent.isEmpty()) return full
         return remainder(sent, full)
-            .trimStart { it.isWhitespace() || it in ".,;:!?" }
+            .trimStart { it.isWhitespace() || it in ".,;:!?、。！？" }
             .trimEnd(' ')
             .replaceFirstChar { it.uppercaseChar() }
     }

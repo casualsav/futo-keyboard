@@ -138,7 +138,7 @@ class ModelDoesNotExistException(val models: List<ModelLoader>) : Throwable()
 class AudioRecognizer(
     private val context: Context,
     private val lifecycleScope: LifecycleCoroutineScope,
-    modelManager: ModelManager,
+    private val modelManager: ModelManager,
     private val listener: AudioRecognizerListener,
     private val settings: AudioRecognizerSettings
 ) {
@@ -181,7 +181,7 @@ class AudioRecognizer(
     @Volatile private var liveAudioStart = 0
     @Volatile private var lastLiveRunEnd = -1
     private var liveJob: Job? = null
-    private var livePauseHandled = false
+    @Volatile private var livePauseHandled = false
 
     private var communicationDevice = "unknown"
 
@@ -291,7 +291,7 @@ class AudioRecognizer(
         releaseMic()
 
         // The model is shared, and a dictation whose window has closed may still be finishing on it.
-        if (modelJob?.isActive == true || liveJob?.isActive == true) modelRunner.cancelAll()
+        if (modelManager.finishingJob?.isActive != true) modelRunner.cancelAll()
         modelJob?.cancel()
         liveJob?.cancel()
         isRecording = false
@@ -312,16 +312,16 @@ class AudioRecognizer(
     }
 
     /**
-     * Lets go of the mic at once and transcribes what was said since the shown text. The job ends
-     * just before [AudioRecognizerListener.finished] is called; null when there is nothing to add.
+     * Lets go of the mic at once and transcribes what was said since the shown text, then calls
+     * [AudioRecognizerListener.finished]. False when there is nothing to add.
      */
-    fun finishAfterClosing(): Job? {
+    fun finishAfterClosing(): Boolean {
         if (isRecording) {
             val allShown = lastSpeechEndSample <= max(liveAudioStart, lastLiveRunEnd) && liveJob?.isActive != true
-            if (!hasTalked || allShown) return null
+            if (!hasTalked || allShown) return false
             onFinishRecording()
         }
-        val job = modelJob?.takeIf { it.isActive } ?: return null
+        modelManager.finishingJob = modelJob?.takeIf { it.isActive } ?: return false
         lifecycleScope.launch {
             try {
                 recorderJob?.join()
@@ -329,7 +329,7 @@ class AudioRecognizer(
                 releaseMic()
             }
         }
-        return job
+        return true
     }
 
     fun cancel() {
@@ -820,7 +820,10 @@ class AudioRecognizer(
         val raw = transcribeOrNull(samples, quietCallback) ?: return
         if (raw.isEmpty() && !keepAll) return
         // This piece began with audio that is settled now; the next one starts after it.
-        if (settleIfAsked()) return
+        if (settleIfAsked()) {
+            livePauseHandled = false
+            return
+        }
         val seg = segmenter ?: return
         val result = seg.onPiece(raw, final = keepAll)
         if (result.keptShown && lastLiveRunEnd > liveAudioStart) {
