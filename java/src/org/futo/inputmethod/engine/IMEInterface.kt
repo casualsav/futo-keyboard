@@ -24,6 +24,10 @@ interface IMEInterface {
 
     // State
     fun onStartInput()
+
+    /** The text before the cursor ends in a whole word, so a word typed next needs a space first. */
+    fun onWordsBeforeCursor() {}
+
     fun onLayoutUpdated(layout: KeyboardLayoutSetV2)
     fun onOrientationChanged()
     fun onFinishInput()

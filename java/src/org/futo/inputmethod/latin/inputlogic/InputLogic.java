@@ -318,6 +318,11 @@ public final class InputLogic {
         }
     }
 
+    /** As after a swiped word. */
+    public void startNextWordWithSpace(final SettingsValues settingsValues) {
+        if(settingsValues.mAltSpacesMode != Settings.SPACES_MODE_NONE) mSpaceState = SpaceState.PHANTOM;
+    }
+
     /**
      * Clean up the input logic after input is finished.
      */

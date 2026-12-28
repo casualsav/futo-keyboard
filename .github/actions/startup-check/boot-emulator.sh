@@ -6,7 +6,15 @@ echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sud
 sudo udevadm control --reload-rules
 sudo udevadm trigger --name-match=kvm
 tools=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin | sort -V | tail -1)
-(yes || true) | timeout 300 "$tools/sdkmanager" emulator platform-tools "$IMAGE" >/dev/null
+for attempt in 1 2 3; do
+  if (yes || true) | timeout 300 "$tools/sdkmanager" emulator platform-tools "$IMAGE" >/dev/null; then break; fi
+  if [ "$attempt" = 3 ]; then
+    echo "::error::The Android emulator could not be downloaded, so the keyboard was not checked"
+    exit 1
+  fi
+  echo "The download failed on attempt $attempt, trying again"
+  sleep 10
+done
 export ANDROID_AVD_HOME="$HOME/.android/avd"
 mkdir -p "$ANDROID_AVD_HOME"
 echo no | "$tools/avdmanager" create avd --force -n startup-check -k "$IMAGE" -d pixel_5 >/dev/null

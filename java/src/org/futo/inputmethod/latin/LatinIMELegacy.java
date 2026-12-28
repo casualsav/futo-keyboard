@@ -632,16 +632,12 @@ public class LatinIMELegacy implements KeyboardActionListener,
 
     @Override
     public void onMovePointer(int steps) {
-        mImeManager.getActiveIME(
-                mSettings.getCurrent()
-        ).onMovePointer(steps, false, null);
+        getActiveIMEForTyping().onMovePointer(steps, false, null);
     }
 
     @Override
     public void onMoveDeletePointer(int steps) {
-        mImeManager.getActiveIME(
-                mSettings.getCurrent()
-        ).onMoveDeletePointer(steps);
+        getActiveIMEForTyping().onMoveDeletePointer(steps);
     }
 
     @Override
@@ -739,7 +735,7 @@ public class LatinIMELegacy implements KeyboardActionListener,
                         mKeyboardSwitcher.getKeyboardShiftMode(),
                         mKeyboardSwitcher.getCurrentKeyboardScriptId(), mHandler);
         updateStateAfterInputTransaction(completeInputTransaction);*/
-        getActiveIME().onEvent(event);
+        getActiveIMEForKey(event.mKeyCode).onEvent(event);
         mKeyboardSwitcher.onEvent(event, getCurrentAutoCapsState());
     }
 
@@ -765,13 +761,13 @@ public class LatinIMELegacy implements KeyboardActionListener,
     @Override
     public void onTextInput(final String rawText) {
         final Event event = Event.createSoftwareTextEvent(rawText, Constants.CODE_OUTPUT_TEXT);
-        getActiveIME().onEvent(event);
+        getActiveIMEForTyping().onEvent(event);
         mKeyboardSwitcher.onEvent(event, getCurrentAutoCapsState());
     }
 
     public void onTextInputWithSpace(final String rawText) {
         final Event event = Event.createSoftwareTextEvent(rawText, Constants.CODE_OUTPUT_TEXT_WITH_SPACES);
-        getActiveIME().onEvent(event);
+        getActiveIMEForTyping().onEvent(event);
         mKeyboardSwitcher.onEvent(event, getCurrentAutoCapsState());
     }
 
@@ -779,19 +775,30 @@ public class LatinIMELegacy implements KeyboardActionListener,
         return mImeManager.getActiveIME(mSettings.getCurrent());
     }
 
+    private IMEInterface getActiveIMEForTyping() {
+        return mImeManager.getActiveIMEForTyping(mSettings.getCurrent());
+    }
+
+    private IMEInterface getActiveIMEForKey(final int code) {
+        final boolean runsAction =
+                (code >= Constants.CODE_ACTION_0 && code <= Constants.CODE_ACTION_MAX)
+                || (code >= Constants.CODE_ALT_ACTION_0 && code <= Constants.CODE_ALT_ACTION_MAX);
+        return runsAction ? getActiveIME() : getActiveIMEForTyping();
+    }
+
     @Override
     public void onStartBatchInput() {
-        getActiveIME().onStartBatchInput();
+        getActiveIMEForTyping().onStartBatchInput();
     }
 
     @Override
     public void onUpdateBatchInput(final InputPointers batchPointers) {
-        getActiveIME().onUpdateBatchInput(batchPointers);
+        getActiveIMEForTyping().onUpdateBatchInput(batchPointers);
     }
 
     @Override
     public void onEndBatchInput(final InputPointers batchPointers) {
-        getActiveIME().onEndBatchInput(batchPointers);
+        getActiveIMEForTyping().onEndBatchInput(batchPointers);
     }
 
     @Override
@@ -823,9 +830,7 @@ public class LatinIMELegacy implements KeyboardActionListener,
     @Override
     public void pickSuggestionManually(final SuggestedWordInfo suggestionInfo) {
         final Event event = Event.createSuggestionPickedEvent(suggestionInfo);
-        mImeManager.getActiveIME(
-                mSettings.getCurrent()
-        ).onEvent(event);
+        getActiveIMEForTyping().onEvent(event);
 
         if(suggestionInfo.isKindOf(SuggestedWordInfo.KIND_EMOJI_SUGGESTION)) {
             getLatinIME().rememberEmojiSuggestion(suggestionInfo);
@@ -876,6 +881,7 @@ public class LatinIMELegacy implements KeyboardActionListener,
     @Override
     public void onPressKey(final int primaryCode, final int repeatCount,
             final boolean isSinglePointer) {
+        getActiveIMEForKey(primaryCode);
         mKeyboardSwitcher.onPressKey(primaryCode, isSinglePointer, getCurrentAutoCapsState());
 
         if(primaryCode == Constants.CODE_DELETE && repeatCount > 1) {
@@ -916,9 +922,7 @@ public class LatinIMELegacy implements KeyboardActionListener,
         // If the event is not handled by LatinIME, we just pass it to the parent implementation.
         // If it's handled, we return true because we did handle it.
         if (event.isHandled()) {
-            mImeManager.getActiveIME(
-                    mSettings.getCurrent()
-            ).onEvent(event);
+            getActiveIMEForTyping().onEvent(event);
             return true;
         }
         return false;

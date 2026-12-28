@@ -49,12 +49,19 @@ object LiveTextRecovery {
         return if (needsSpace) " $trimmed" else trimmed
     }
 
-    /** The words of [full] said after [sent] was sent, as a message of their own. */
-    fun afterSend(sent: String, full: String): String {
-        if (sent.isEmpty()) return full
-        return remainder(sent, full)
-            .trimStart { it.isWhitespace() || it in ".,;:!?、。！？" }
-            .trimEnd(' ')
-            .replaceFirstChar { it.uppercaseChar() }
+    private val SENTENCE_END = Regex("""[.!?。！？]["”»)\]]*$""")
+
+    /**
+     * The words of [full] said after [settled], which the user has sent or gone on from with the keys.
+     * They start a sentence of their own where [beforeCursor] calls for one; null when it can't be read.
+     */
+    fun newWords(settled: String, full: String, beforeCursor: String?): String {
+        if (settled.isEmpty()) return full
+        var rest = remainder(settled, full).trim(' ')
+        if (beforeCursor == null) return rest
+        if (beforeCursor.isBlank()) rest = rest.trimStart { it.isWhitespace() || it in ".,;:!?、。！？" }
+        val line = beforeCursor.substringAfterLast('\n').trimEnd()
+        val startsSentence = line.isEmpty() || SENTENCE_END.containsMatchIn(line)
+        return if (startsSentence) rest.replaceFirstChar { it.uppercaseChar() } else rest
     }
 }

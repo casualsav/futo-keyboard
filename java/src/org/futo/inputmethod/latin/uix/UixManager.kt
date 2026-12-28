@@ -306,6 +306,10 @@ class UixActionKeyboardManager(val uixManager: UixManager, val latinIME: LatinIM
         }
     }
 
+    override fun setTypingListener(listener: (() -> Unit)?) {
+        latinIME.imeManager.typingListener = listener
+    }
+
     override fun typeText(v: String) {
         if(latinIME.isInputConnectionOverridden) {
             latinIME.getBaseInputConnection()?.commitText(v, 1)
@@ -682,6 +686,9 @@ class UixManager(private val latinIME: LatinIME) {
 
     val isMainKeyboardHidden get() = mainKeyboardHidden.value
 
+    private fun handledByItsWindow(action: Action): Boolean =
+        action == currWindowAction.value && currWindowActionWindow.value?.onActionPressedAgain() == true
+
     private fun onActionActivatedInternal(rawAction: Action, skipOverride: Boolean = false) {
         resizers.hideResizer()
 
@@ -689,6 +696,8 @@ class UixManager(private val latinIME: LatinIME) {
             rawAction
         else
             ActionRegistry.getActionOverride(latinIME, rawAction)
+
+        if (handledByItsWindow(action)) return
 
         if (action.windowImpl != null) {
             enterActionWindowView(action)
@@ -793,7 +802,9 @@ class UixManager(private val latinIME: LatinIME) {
 
         currWindowActionWindow.value = (action.windowImpl!!)(keyboardManagerForAction, persistentStates[action])
 
-        mainKeyboardHidden.value = currWindowActionWindow.value?.onlyShowAboveKeyboard == false
+        mainKeyboardHidden.value = currWindowActionWindow.value?.let {
+            !it.onlyShowAboveKeyboard && !it.replacesActionBar
+        } == true
 
         if(action.keepScreenAwake) {
             latinIME.window.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -1325,6 +1336,16 @@ class UixManager(private val latinIME: LatinIME) {
                                 && currentNotice.value == null
                                 && (inlineSuggestions.value.isEmpty() || inlineStuffHiddenByTyping.value)
                     when {
+                        currWindowActionWindow.value?.replacesActionBar == true -> ActionBarWindow(
+                            currWindowActionWindow.value!!,
+                            suggestedWords.value.takeIf {
+                                shouldShowSuggestionStrip.value && !needToUseExpandableSuggestionUi
+                            },
+                            suggestionStripListener,
+                            keyboardManagerForAction,
+                            onBack = { closeActionWindow(true) }
+                        )
+
                         currWindowActionWindow.value != null -> ActionViewWithHeader(
                             currWindowActionWindow.value!!,
                             needToUseExpandableSuggestionUi
@@ -1480,7 +1501,7 @@ class UixManager(private val latinIME: LatinIME) {
 
     fun cleanUpPersistentStates() {
         for((key, value) in persistentStates.entries) {
-            if(currWindowAction != key) {
+            if(currWindowAction.value != key) {
                 latinIME.lifecycleScope.launch { value?.cleanUp() }
             }
         }
@@ -1533,6 +1554,8 @@ class UixManager(private val latinIME: LatinIME) {
         if(alt) {
             onActionAltActivatedInternal(action)
         } else {
+            if (handledByItsWindow(ActionRegistry.getActionOverride(latinIME, action))) return
+
             if (currWindowAction.value != null && action.windowImpl != null) {
                 closeActionWindow()
             }

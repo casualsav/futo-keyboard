@@ -46,8 +46,8 @@ interface ActionInputTransaction {
     fun commit(text: String)
     fun cancel()
 
-    /** Leaves the field as it is, and writes what comes next as new text at the cursor. */
-    fun startOver() {}
+    /** Ends with the shown text left in the field and the cursor where the user has it. */
+    fun leave() {}
 
     /** False once the keyboard's hold on the text field has ended; writes then do nothing. */
     val isActive: Boolean get() = true
@@ -80,6 +80,9 @@ interface KeyboardManagerForAction {
 
     /** [listener] hears each touch outside the keyboard, until this is called with null. */
     fun setTouchOutsideListener(listener: (() -> Unit)?)
+
+    /** [listener] hears each key press, swipe or picked suggestion before it types, until this is called with null. */
+    fun setTypingListener(listener: (() -> Unit)?)
 
     fun typeText(v: String)
     fun typeTextSurroundedByWhitespace(v: String)
@@ -154,6 +157,20 @@ abstract class ActionWindow {
 
     open val showCloseButton: Boolean
         get() = true
+
+    /**
+     * Takes the action bar's place, with the keys below it as they were: [WindowTitleBar] fills the
+     * middle and [WindowContents] stands at the end.
+     */
+    open val replacesActionBar: Boolean
+        get() = false
+
+    /** For a window that [replacesActionBar]: whether suggestions may cover its [WindowTitleBar]. */
+    open val showsSuggestions: Boolean
+        get() = false
+
+    /** True when this handled a press of its own action, which else closes and reopens the window. */
+    open fun onActionPressedAgain(): Boolean = false
 
     open val fixedWindowHeight: Dp?
         get() = null
