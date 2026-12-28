@@ -1,0 +1,38 @@
+name: Check that the keyboard works
+description: >
+  Runs an APK as built in an Android 15 emulator, on a GitHub-hosted ubuntu-latest machine. Fails
+  unless the keyboard opens, types, swipes and opens the mic. The emulator translates arm64 code.
+
+inputs:
+  apk:
+    description: Path of the APK
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Start the emulator
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/boot-emulator.sh"
+
+    - name: Open the keyboard, type, swipe and open the mic
+      shell: bash
+      env:
+        APK: ${{ inputs.apk }}
+      run: PATH="$ANDROID_HOME/platform-tools:$PATH" timeout 900 python3 -I "$GITHUB_ACTION_PATH/check.py" "$APK" startup-check
+
+    - name: Upload the screenshot and log of a failed check
+      if: ${{ failure() }}
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: startup-check
+        path: |
+          startup-check/
+          emulator.log
+        if-no-files-found: ignore
+        retention-days: 7
+
+    - name: Stop the emulator
+      if: ${{ always() }}
+      shell: bash
+      run: timeout 30 "$ANDROID_HOME/platform-tools/adb" emu kill || true
