@@ -51,3 +51,11 @@ jobs:
           path: build/test-results/
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Find the APK
+        id: apk
+        run: echo "path=$(ls build/outputs/apk/unstable/debug/*.apk)" >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/startup-check
+        with:
+          apk: ${{ steps.apk.outputs.path }}

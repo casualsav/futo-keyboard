@@ -109,6 +109,10 @@ jobs:
           echo "Signed with the private key, certificate SHA-256 $signed"
           echo "path=$apk" >> "$GITHUB_OUTPUT"
 
+      - uses: ./.github/actions/startup-check
+        with:
+          apk: ${{ steps.apk.outputs.path }}
+
       - name: Publish the release
         if: ${{ github.event_name != 'pull_request' }}
         run: |
