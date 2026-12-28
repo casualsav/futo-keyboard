@@ -280,7 +280,11 @@ private class VoiceInputActionWindow(
             touchJob = manager.getLifecycleScope().launch(Dispatchers.Main) {
                 delay(TAP_MS)
                 liveAtTouch = liveFull
-                noticeEmptiedField()
+                // The field may be emptied, or its replacement arrive, only after a while.
+                while (SystemClock.uptimeMillis() - (lastTouchOutside ?: 0) < SLOW_SEND_MS) {
+                    settleIfSent()
+                    delay(TAP_MS)
+                }
             }
         }
     }
@@ -291,19 +295,24 @@ private class VoiceInputActionWindow(
     /**
      * An app empties the field when the user presses its Send, and what was sent must not be typed
      * again. Without a recent touch, the app lost the text by itself and it is written again.
+     * True when all that was shown has been sent.
      */
-    private fun noticeEmptiedField() {
-        if (liveShown.isBlank() || !seenInField) return
+    private fun noticeEmptiedField(): Boolean {
+        if (liveShown.isBlank() || !seenInField) return false
         val field = manager.readField(liveShown.length + 1)
-        if (field.beforeCursor?.isBlank() != true || field.afterCursor?.isBlank() != true) return
+        if (field.beforeCursor?.isBlank() != true || field.afterCursor?.isBlank() != true) return false
         val touchedAt = lastTouchOutside
-        if (touchedAt != null && touchedAt >= lastShownAt - SLOW_SEND_MS) {
-            liveSent = liveAtTouch ?: liveFull
-            if (liveSent == liveFull) recognizerView.value?.settleShownText()
-        }
+        val isSend = touchedAt != null && touchedAt >= lastShownAt - SLOW_SEND_MS
+        if (isSend) liveSent = liveAtTouch ?: liveFull
         liveShown = ""
         liveLeftInField = ""
         inputTransaction.startOver()
+        return isSend && liveSent == liveFull
+    }
+
+    /** Not for when new words have arrived: their audio would count as sent too. */
+    private fun settleIfSent() {
+        if (noticeEmptiedField()) recognizerView.value?.settleShownText()
     }
 
     /** Takes the field back first if the app restarted it; see [LiveTextRecovery]. */
@@ -379,7 +388,7 @@ private class VoiceInputActionWindow(
     override fun close(): CloseResult {
         manager.setTouchOutsideListener(null)
         touchJob?.cancel()
-        noticeEmptiedField()
+        settleIfSent()
         inputTransaction.cancel()
         runBlocking { initJob.cancelAndJoin() }
 

@@ -730,6 +730,8 @@ class AudioRecognizer(
         liveAudioStart = 0
         lastLiveRunEnd = -1
         livePauseHandled = false
+        settleAsked = false
+        settledAt = -1
 
         val device = try {
             createRecorderAndJob(settings.recordingConfiguration.preferBluetoothMic)
@@ -782,6 +784,7 @@ class AudioRecognizer(
     }
 
     @Volatile private var settleAsked = false
+    private var settledAt = -1
 
     /** Makes the shown text final: the audio behind it isn't transcribed again. */
     fun settleShownText() {
@@ -791,10 +794,13 @@ class AudioRecognizer(
     private fun settleIfAsked(): Boolean {
         if (!settleAsked) return false
         settleAsked = false
-        if (lastLiveRunEnd <= liveAudioStart) return false
-        segmenter?.keepPending()
-        liveAudioStart = lastLiveRunEnd
-        return true
+        val alreadySettled = lastLiveRunEnd <= liveAudioStart
+        if (!alreadySettled) {
+            segmenter?.keepPending()
+            liveAudioStart = lastLiveRunEnd
+        }
+        settledAt = liveAudioStart
+        return !alreadySettled
     }
 
     private fun maybeStartLivePiece() {
@@ -884,7 +890,10 @@ class AudioRecognizer(
                 (stoppedOnSilence || endSample - lastLiveRunEnd < LIVE_TRUSTED_TAIL_SAMPLES)
         val nothingSaid = stoppedOnSilence && lastSpeechEndSample == 0
 
-        if (nothingSaid || (noNewSpeech && pieceCoversIt)) {
+        // From silence alone, Whisper makes words up.
+        val silentSinceSettled = noNewSpeech && start == settledAt
+
+        if (nothingSaid || silentSinceSettled || (noNewSpeech && pieceCoversIt)) {
             seg.keepPending()
         } else if (endSample - start < LIVE_MIN_FINAL_SAMPLES) {
             seg.keepPending()
