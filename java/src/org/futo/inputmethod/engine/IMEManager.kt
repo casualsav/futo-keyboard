@@ -1,5 +1,8 @@
 package org.futo.inputmethod.engine
 
+import android.os.PowerManager
+import android.os.SystemClock
+import android.view.inputmethod.EditorInfo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,6 +33,8 @@ import org.futo.inputmethod.latin.uix.deferSetSetting
 import org.futo.inputmethod.latin.uix.getSetting
 import org.futo.inputmethod.latin.uix.isDirectBootUnlocked
 import org.futo.inputmethod.latin.uix.VoiceEditTracker
+import org.futo.inputmethod.latin.uix.utils.FieldSnapshot
+import org.futo.inputmethod.latin.uix.utils.LeftField
 import org.futo.inputmethod.latin.uix.utils.TextContext
 import org.futo.inputmethod.v2keyboard.KeyboardLayoutSetV2
 
@@ -234,20 +239,103 @@ class IMEManager(
         )
     }
 
-    fun createLateInputTransaction(): ActionInputTransaction = object : ActionInputTransaction {
-        private val connection = helper.getCurrentInputConnection()
-        override val textContext = readField(Constants.EDITOR_CONTENTS_CACHE_SIZE)
+    private fun snapshot(info: EditorInfo?, text: TextContext) = FieldSnapshot(
+        app = info?.packageName,
+        fieldId = info?.fieldId ?: 0,
+        inputType = info?.inputType ?: 0,
+        text = text
+    )
 
+    private fun readSnapshot(): FieldSnapshot =
+        snapshot(helper.getCurrentEditorInfo(), readField(Constants.EDITOR_CONTENTS_CACHE_SIZE))
+
+    /** As of its last change. Once the user leaves the app it can't be read any more. */
+    private var rememberedField: FieldSnapshot? = null
+    private var remembersField = false
+
+    fun rememberField(on: Boolean) {
+        remembersField = on
+        rememberedField = null
+        if (on) updateRememberedField()
+    }
+
+    private fun updateRememberedField() {
+        if (!remembersField) return
+        readSnapshot().takeIf { it.isReadable }?.let { rememberedField = it }
+    }
+
+    fun hasLeftField(): Boolean = rememberedField != null && readField(1).beforeCursor == null
+
+    private val lateTransactions = mutableListOf<LateInputTransaction>()
+
+    fun createLateInputTransaction(): ActionInputTransaction {
+        val transaction = LateInputTransaction(rememberedField?.takeIf { hasLeftField() } ?: readSnapshot())
+        lateTransactions.removeAll { it.field.isSameAs(transaction.field) }
+        lateTransactions.add(transaction)
+        return transaction
+    }
+
+    fun onFieldStarted(info: EditorInfo?, restarting: Boolean) {
+        if (lateTransactions.isEmpty()) return
+        val isAppLeft = lateTransactions.any { it.field.app == info?.packageName }
+        val started = snapshot(info,
+            if (isAppLeft) readField(Constants.EDITOR_CONTENTS_CACHE_SIZE) else TextContext(null, null))
+        lateTransactions.forEach { it.leftField.onStarted(started, restarting, SystemClock.elapsedRealtime()) }
+        // After onStartInputView, so that the typing engine knows the field by then.
+        service.lifecycleScope.launch(Dispatchers.Main) {
+            lateTransactions.toList().forEach { it.writeIfBack() }
+        }
+    }
+
+    private inner class LateInputTransaction(val field: FieldSnapshot) : ActionInputTransaction {
+        private val connection = helper.getCurrentInputConnection()
+        private var words = ""
+
+        val leftField = LeftField(field, SystemClock.elapsedRealtime(),
+            screenIsOff = helper.context.getSystemService(PowerManager::class.java)?.isInteractive == false)
+
+        override val textContext get() = field.text
         override fun updatePartial(text: String) = false
-        override fun cancel() {}
+
+        /** Words already committed still wait for their field. */
+        override fun cancel() {
+            if (words.isEmpty()) lateTransactions.remove(this)
+        }
+
         override fun commit(text: String) {
-            if (text.isEmpty() || connection == null || textContext.beforeCursor == null) return
-            if (helper.getCurrentInputConnection() !== connection) return
-            if (readField(Constants.EDITOR_CONTENTS_CACHE_SIZE) != textContext) return
+            words = text
+            if (text.isEmpty() || field.text.beforeCursor == null) {
+                lateTransactions.remove(this)
+                return
+            }
+            val now = readField(Constants.EDITOR_CONTENTS_CACHE_SIZE)
+            if (helper.getCurrentInputConnection() !== connection || now.beforeCursor == null) {
+                writeIfBack()
+                return
+            }
+            lateTransactions.remove(this)
+            if (now == field.text) write()
+        }
+
+        fun writeIfBack() {
+            if (words.isEmpty() || !leftField.isBack) return
+            val now = readSnapshot()
+            if (!now.isReadable || !now.isSameAs(field)) return
+            lateTransactions.remove(this)
+            if (now.text != field.text) {
+                helper.getCurrentInputConnection()?.let {
+                    val end = field.text.beforeCursor?.length ?: 0
+                    it.setSelection(end, end)
+                }
+            }
+            write()
+        }
+
+        private fun write() {
             if (inInput && currentActionInputTransactionIME == null) {
-                createInputTransaction().commit(text)
+                createInputTransaction().commit(words)
             } else {
-                connection.commitText(text, 1)
+                helper.getCurrentInputConnection()?.commitText(words, 1)
             }
         }
     }
@@ -335,6 +423,7 @@ class IMEManager(
                     composingSpanStart, composingSpanEnd
                 )
                 pendingUpdateSelection = null
+                updateRememberedField()
             }
         } to sel
     }

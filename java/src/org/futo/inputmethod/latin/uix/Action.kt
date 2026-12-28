@@ -71,9 +71,16 @@ interface KeyboardManagerForAction {
 
     /**
      * For text that is ready only after the action window has closed. Its commit does nothing if the
-     * field is gone or has changed since.
+     * field has changed since. If the user has left the app, the text is written once they are back in
+     * the field; that needs [rememberField] to have been on.
      */
     fun createLateInputTransaction(): ActionInputTransaction
+
+    /** While on, keeps note of what the field holds, as it can't be read once the user leaves the app. */
+    fun rememberField(on: Boolean)
+
+    /** True when the user has left the app, so that writing to the field does nothing. Needs [rememberField]. */
+    fun hasLeftField(): Boolean
 
     /** Up to [chars] characters on each side of the cursor; null for a side that can't be read. */
     fun readField(chars: Int): TextContext
