@@ -160,8 +160,9 @@ class AudioRecognizer(
 
     private var floatSamples: FloatBuffer = FloatBuffer.allocate(16000 * 30)
 
-    private var lastSpeechEndSample = 0
+    @Volatile private var lastSpeechEndSample = 0
     private var stoppedOnSilence = false
+    @Volatile private var hasTalked = false
     private var recorderJob: Job? = null
     private var modelJob: Job? = null
     private var loadModelJob: Job? = null
@@ -287,25 +288,48 @@ class AudioRecognizer(
         stopWatchingForSilencing()
         recorder?.stop()
         recorderJob?.cancel()
+        releaseMic()
 
-        recorder?.release()
-        recorder = null
-        releaseNoiseSuppressor()
-
+        // The model is shared, and a dictation whose window has closed may still be finishing on it.
+        if (modelJob?.isActive == true || liveJob?.isActive == true) modelRunner.cancelAll()
         modelJob?.cancel()
         liveJob?.cancel()
         isRecording = false
+    }
 
-        modelRunner.cancelAll()
-
+    private fun releaseMic() {
+        stopWatchingForSilencing()
+        recorder?.release()
+        recorder = null
+        releaseNoiseSuppressor()
         unfocusAudio()
-
         clearCommunicationDevice()
     }
 
     fun finish() {
         if(!isRecording) return
         onFinishRecording()
+    }
+
+    /**
+     * Lets go of the mic at once and transcribes what was said since the shown text. The job ends
+     * just before [AudioRecognizerListener.finished] is called; null when there is nothing to add.
+     */
+    fun finishAfterClosing(): Job? {
+        if (isRecording) {
+            val allShown = lastSpeechEndSample <= max(liveAudioStart, lastLiveRunEnd) && liveJob?.isActive != true
+            if (!hasTalked || allShown) return null
+            onFinishRecording()
+        }
+        val job = modelJob?.takeIf { it.isActive } ?: return null
+        lifecycleScope.launch {
+            try {
+                recorderJob?.join()
+            } finally {
+                releaseMic()
+            }
+        }
+        return job
     }
 
     fun cancel() {
@@ -405,7 +429,7 @@ class AudioRecognizer(
     }
 
     private suspend fun recordingJob(recorder: AudioRecord, vad: VadModel?) {
-        var hasTalked = false
+        hasTalked = false
         var anyNoiseAtAll = false
 
         val canMicBeBlocked = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -757,9 +781,26 @@ class AudioRecognizer(
         override fun partialResult(string: String) {}
     }
 
+    @Volatile private var settleAsked = false
+
+    /** Makes the shown text final: the audio behind it isn't transcribed again. */
+    fun settleShownText() {
+        settleAsked = true
+    }
+
+    private fun settleIfAsked(): Boolean {
+        if (!settleAsked) return false
+        settleAsked = false
+        if (lastLiveRunEnd <= liveAudioStart) return false
+        segmenter?.keepPending()
+        liveAudioStart = lastLiveRunEnd
+        return true
+    }
+
     private fun maybeStartLivePiece() {
         if (livePauseHandled) return
         if (liveJob?.isActive == true) return
+        settleIfAsked()
         val start = liveAudioStart
         val end = floatSamples.position()
         if (lastSpeechEndSample <= max(start, lastLiveRunEnd)) return
@@ -778,6 +819,8 @@ class AudioRecognizer(
         // The next piece or the final pass covers this audio again.
         val raw = transcribeOrNull(samples, quietCallback) ?: return
         if (raw.isEmpty() && !keepAll) return
+        // This piece began with audio that is settled now; the next one starts after it.
+        if (settleIfAsked()) return
         val seg = segmenter ?: return
         val result = seg.onPiece(raw, final = keepAll)
         if (result.keptShown && lastLiveRunEnd > liveAudioStart) {
@@ -828,6 +871,7 @@ class AudioRecognizer(
     private suspend fun runLiveFinal(seg: LiveSegmenter) {
         liveJob?.join()
         loadModelJob?.join()
+        settleIfAsked()
 
         val start = liveAudioStart
         val endSample = speechEnd()

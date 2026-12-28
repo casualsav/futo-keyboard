@@ -7,12 +7,17 @@ class LiveTextRecoveryTest {
     @Test
     fun shownTextStillInTheFieldIsFound() {
         assertEquals("Hello there. How are",
-            LiveTextRecovery.leftInField("Dear Sam, Hello there. How are", "Hello there. How are"))
+            LiveTextRecovery.leftInField("Dear Sam, Hello there. How are", "", "Hello there. How are"))
+    }
+
+    @Test
+    fun shownTextIsFoundWhereverTheCursorWent() {
+        assertEquals("Hello there.", LiveTextRecovery.leftInField("Hello ", "there. Bye", "Hello there."))
     }
 
     @Test
     fun shownTextTheAppClearedIsNotFound() {
-        assertEquals("", LiveTextRecovery.leftInField("Dear Sam, ", "Hello there. How are"))
+        assertEquals("", LiveTextRecovery.leftInField("Dear Sam, ", "", "Hello there. How are"))
     }
 
     @Test
@@ -44,9 +49,22 @@ class LiveTextRecoveryTest {
     }
 
     @Test
+    fun whatWasSentIsNotTypedAgain() {
+        assertEquals("", LiveTextRecovery.afterSend("On my way.", "On my way."))
+        assertEquals("", LiveTextRecovery.afterSend("On my way", "On my way."))
+    }
+
+    @Test
+    fun wordsSaidAfterASendStartANewMessage() {
+        assertEquals("See you soon.", LiveTextRecovery.afterSend("On my way.", "On my way. See you soon."))
+        assertEquals("And bring milk", LiveTextRecovery.afterSend("On my way", "On my way, and bring milk"))
+        assertEquals("Bye", LiveTextRecovery.afterSend("On my way.", "On my way.\nBye "))
+    }
+
+    @Test
     fun aNewLineIsNeitherLostNorTypedTwice() {
         assertEquals("\nBye", LiveTextRecovery.remainder("Hello", "Hello\nBye"))
-        val left = LiveTextRecovery.leftInField("Hello\n", "Hello\n")
+        val left = LiveTextRecovery.leftInField("Hello\n", "", "Hello\n")
         assertEquals("Bye", LiveTextRecovery.remainder(left, "Hello\nBye"))
     }
 }

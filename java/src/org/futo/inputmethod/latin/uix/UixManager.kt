@@ -1,5 +1,6 @@
 package org.futo.inputmethod.latin.uix
 
+import android.annotation.SuppressLint
 import android.content.ClipDescription
 import android.content.Context
 import android.content.Intent
@@ -12,6 +13,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.util.Log
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -136,6 +138,7 @@ import org.futo.inputmethod.latin.uix.settings.DataStoreCacheProvider
 import org.futo.inputmethod.latin.uix.settings.pages.ActionBarDisplayedSetting
 import org.futo.inputmethod.latin.uix.settings.pages.InlineAutofillSetting
 import org.futo.inputmethod.latin.uix.settings.useDataStore
+import org.futo.inputmethod.latin.uix.utils.TextContext
 import org.futo.inputmethod.latin.uix.theme.KeyboardSurfaceShaderBackground
 import org.futo.inputmethod.latin.uix.theme.Typography
 import org.futo.inputmethod.latin.uix.theme.UixThemeAuto
@@ -278,6 +281,29 @@ class UixActionKeyboardManager(val uixManager: UixManager, val latinIME: LatinIM
 
     override fun createInputTransaction(): ActionInputTransaction {
         return latinIME.imeManager.createInputTransaction()
+    }
+
+    override fun createLateInputTransaction(): ActionInputTransaction {
+        return latinIME.imeManager.createLateInputTransaction()
+    }
+
+    override fun readField(chars: Int): TextContext {
+        return latinIME.imeManager.readField(chars)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun setTouchOutsideListener(listener: (() -> Unit)?) {
+        val window = latinIME.window.window ?: return
+        if (listener == null) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH)
+            window.decorView.setOnTouchListener(null)
+        } else {
+            window.addFlags(WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH)
+            window.decorView.setOnTouchListener { _, event ->
+                if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) listener()
+                false
+            }
+        }
     }
 
     override fun typeText(v: String) {

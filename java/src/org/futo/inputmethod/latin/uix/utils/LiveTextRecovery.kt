@@ -9,11 +9,11 @@ object LiveTextRecovery {
     private val WORD = Regex("""[\p{L}\p{N}'’]+""")
 
     /** Empty when the app cleared the field, so all of [shown] is written again. */
-    fun leftInField(beforeCursor: String, shown: String): String {
+    fun leftInField(beforeCursor: String, afterCursor: String, shown: String): String {
         if (shown.isNotEmpty() && beforeCursor.endsWith(shown)) return shown
         val s = shown.trimEnd()
         if (s.isBlank()) return ""
-        return if (beforeCursor.trimEnd().endsWith(s)) s else ""
+        return if ((beforeCursor + afterCursor).contains(s)) s else ""
     }
 
     /** When the final pass reworded something, this skips as many words as [written] has. */
@@ -36,5 +36,14 @@ object LiveTextRecovery {
         if (trimmed.isEmpty()) return ""
         val needsSpace = trimmed.first() !in ".,;:!?)]}\"”'’\n" && !written.last().isWhitespace()
         return if (needsSpace) " $trimmed" else trimmed
+    }
+
+    /** The words of [full] said after [sent] was sent, as a message of their own. */
+    fun afterSend(sent: String, full: String): String {
+        if (sent.isEmpty()) return full
+        return remainder(sent, full)
+            .trimStart { it.isWhitespace() || it in ".,;:!?" }
+            .trimEnd(' ')
+            .replaceFirstChar { it.uppercaseChar() }
     }
 }

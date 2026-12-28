@@ -18,6 +18,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.LifecycleCoroutineScope
+import kotlinx.coroutines.Job
 import org.futo.voiceinput.shared.types.AudioRecognizerListener
 import org.futo.voiceinput.shared.types.InferenceState
 import org.futo.voiceinput.shared.types.Language
@@ -162,6 +163,12 @@ class RecognizerView(
     fun finish() {
         recognizer.finish()
     }
+
+    fun settleShownText() {
+        recognizer.settleShownText()
+    }
+
+    fun finishAfterClosing(): Job? = recognizer.finishAfterClosing()
 
     fun cancel() {
         recognizer.cancel()

@@ -19,6 +19,7 @@ import org.futo.inputmethod.engine.general.GeneralIME
 import org.futo.inputmethod.engine.general.ChineseIME
 import org.futo.inputmethod.engine.general.JapaneseIME
 import org.futo.inputmethod.latin.LatinIME
+import org.futo.inputmethod.latin.common.Constants
 import org.futo.inputmethod.latin.settings.Settings
 import org.futo.inputmethod.latin.settings.SettingsValues
 import org.futo.inputmethod.latin.uix.ActionInputTransaction
@@ -29,6 +30,7 @@ import org.futo.inputmethod.latin.uix.deferSetSetting
 import org.futo.inputmethod.latin.uix.getSetting
 import org.futo.inputmethod.latin.uix.isDirectBootUnlocked
 import org.futo.inputmethod.latin.uix.VoiceEditTracker
+import org.futo.inputmethod.latin.uix.utils.TextContext
 import org.futo.inputmethod.v2keyboard.KeyboardLayoutSetV2
 
 enum class IMEMessage {
@@ -130,6 +132,11 @@ class IMEManager(
 
     private var inInput = false
     fun onStartInput() {
+        currentActionInputTransactionIME?.takeIf { !it.isConnected() }?.let {
+            it.ensureFinished()
+            currentActionInputTransactionIME = null
+        }
+
         val ime = getActiveIME(settings.current)
         inInput = true
         startIme(ime)
@@ -209,6 +216,32 @@ class IMEManager(
         existingIme.onFinishInput()
 
         return ime
+    }
+
+    fun readField(chars: Int): TextContext {
+        val connection = helper.getCurrentInputConnection()
+        return TextContext(
+            beforeCursor = connection?.getTextBeforeCursor(chars, 0)?.toString(),
+            afterCursor = connection?.getTextAfterCursor(chars, 0)?.toString()
+        )
+    }
+
+    fun createLateInputTransaction(): ActionInputTransaction = object : ActionInputTransaction {
+        private val connection = helper.getCurrentInputConnection()
+        override val textContext = readField(Constants.EDITOR_CONTENTS_CACHE_SIZE)
+
+        override fun updatePartial(text: String) = false
+        override fun cancel() {}
+        override fun commit(text: String) {
+            if (text.isEmpty() || connection == null || textContext.beforeCursor == null) return
+            if (helper.getCurrentInputConnection() !== connection) return
+            if (readField(Constants.EDITOR_CONTENTS_CACHE_SIZE) != textContext) return
+            if (inInput && currentActionInputTransactionIME == null) {
+                createInputTransaction().commit(text)
+            } else {
+                connection.commitText(text, 1)
+            }
+        }
     }
 
     private fun startIme(ime: IMEInterface) {
