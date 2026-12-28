@@ -621,6 +621,7 @@ class LatinIME : InputMethodServiceCompose(), LatinIMELegacy.SuggestionStripCont
         super.onStartInput(attribute, restarting)
         latinIMELegacy.onStartInput(attribute, restarting)
         uixManager.inputStarted(attribute)
+        imeManager.onFieldStarted(attribute, restarting)
         //imeManager.onStartInput() // TODO: Is this call needed or not?
     }
 

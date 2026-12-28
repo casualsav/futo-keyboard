@@ -287,6 +287,12 @@ class UixActionKeyboardManager(val uixManager: UixManager, val latinIME: LatinIM
         return latinIME.imeManager.createLateInputTransaction()
     }
 
+    override fun rememberField(on: Boolean) {
+        latinIME.imeManager.rememberField(on)
+    }
+
+    override fun hasLeftField(): Boolean = latinIME.imeManager.hasLeftField()
+
     override fun readField(chars: Int): TextContext {
         return latinIME.imeManager.readField(chars)
     }

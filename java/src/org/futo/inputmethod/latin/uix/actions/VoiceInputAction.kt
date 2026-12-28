@@ -141,6 +141,9 @@ private const val SLOW_SEND_MS = 3000L
 /** Words that are ready while the user types wait for a pause this long, so they don't land inside a word. */
 private const val TYPING_PAUSE_MS = 1000L
 
+/** Less than what is read of a field, as a long dictation can be longer than that. */
+private const val SHOWN_CHARS_CHECKED = 500
+
 /** From a finger touching Send to the app having read the field. */
 private const val TAP_MS = 250L
 
@@ -258,6 +261,7 @@ private class VoiceInputActionWindow(
     }
 
     private var inputTransaction = manager.createInputTransaction()
+    init { manager.rememberField(true) }
 
     // From before the first words were written: taking the field back must not change it.
     private var startContext = inputTransaction.textContext
@@ -358,8 +362,12 @@ private class VoiceInputActionWindow(
 
     /** Takes the field back first if the app restarted it; see [LiveTextRecovery]. */
     private fun writeLive(said: String, final: Boolean): String {
-        noticeEmptiedField()
-        if (liveShown.isEmpty()) startContext = manager.readField(Constants.VOICE_INPUT_CONTEXT_SIZE)
+        // Once closed, the field in use may be another app's.
+        if (!closed) noticeEmptiedField()
+        if (liveShown.isEmpty()) {
+            startContext = if (closed) inputTransaction.textContext
+                else manager.readField(Constants.VOICE_INPUT_CONTEXT_SIZE)
+        }
         val message = sanitizeForInput(
             LiveTextRecovery.newWords(settled, said, startContext.beforeCursor?.toString()))
         if (message.isEmpty() && liveShown.isEmpty()) {
@@ -394,8 +402,8 @@ private class VoiceInputActionWindow(
     }
 
     /** Late words are safe to add only right after the shown ones. */
-    private fun cursorFollowsShownText(): Boolean = liveShown.isBlank() || seenInField &&
-        manager.readField(liveShown.length + 1).beforeCursor?.trimEnd()?.endsWith(liveShown.trimEnd()) == true
+    private fun followsShownText(beforeCursor: CharSequence?): Boolean = liveShown.isBlank() || seenInField &&
+        beforeCursor?.trimEnd()?.endsWith(liveShown.trimEnd().takeLast(SHOWN_CHARS_CHECKED)) == true
 
     @Composable
     override fun windowName(): String {
@@ -438,22 +446,29 @@ private class VoiceInputActionWindow(
         manager.setTouchOutsideListener(null)
         manager.setTypingListener(null)
         touchJob?.cancel()
-        if (waitingToShow?.isActive == true) {
-            waitingToShow?.cancel()
-            writeLive(liveDisplay, final = false)
-        }
+        val hasWordsToShow = waitingToShow?.isActive == true
+        val hasLeftField = manager.hasLeftField()
+        waitingToShow?.cancel()
+        if (hasWordsToShow && !hasLeftField) writeLive(liveDisplay, final = false)
         settleIfSent()
         inputTransaction.cancel()
         runBlocking { initJob.cancelAndJoin() }
 
         closed = true
 
-        if (liveTyping && !finalWritten && cursorFollowsShownText()) {
-            typesLate = true
-            inputTransaction = manager.createLateInputTransaction()
-            liveLeftInField = liveShown
-            if (recognizerView.value?.finishAfterClosing() == true) return CloseResult.Default
+        if (liveTyping && !finalWritten) {
+            val late = manager.createLateInputTransaction()
+            manager.rememberField(false)
+            if (followsShownText(late.textContext.beforeCursor)) {
+                typesLate = true
+                inputTransaction = late
+                liveLeftInField = liveShown
+                if (recognizerView.value?.finishAfterClosing() == true) return CloseResult.Default
+                if (hasWordsToShow && hasLeftField) writeLive(liveDisplay, final = true)
+            }
+            late.cancel()
         }
+        manager.rememberField(false)
 
         recognizerView.value?.cancel()
         return CloseResult.Default
