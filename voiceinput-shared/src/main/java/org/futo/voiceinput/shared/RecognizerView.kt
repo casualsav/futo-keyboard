@@ -163,6 +163,12 @@ class RecognizerView(
         recognizer.finish()
     }
 
+    fun settleShownText() {
+        recognizer.settleShownText()
+    }
+
+    fun finishAfterClosing(): Boolean = recognizer.finishAfterClosing()
+
     fun cancel() {
         recognizer.cancel()
     }

@@ -3,6 +3,7 @@ package org.futo.inputmethod.latin.uix.actions
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -25,12 +26,15 @@ import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.futo.inputmethod.latin.ATLCompat
 import org.futo.inputmethod.latin.R
+import org.futo.inputmethod.latin.common.Constants
 import org.futo.inputmethod.latin.uix.ANIMATE_BUBBLE
 import org.futo.inputmethod.latin.uix.AUDIO_FOCUS
 import org.futo.inputmethod.latin.uix.Action
@@ -44,6 +48,7 @@ import org.futo.inputmethod.latin.uix.BUZZ_WHEN_LISTENING
 import org.futo.inputmethod.latin.uix.SUPPRESS_MIC_NOISE
 import org.futo.inputmethod.latin.uix.utils.SpokenPunctuation
 import org.futo.inputmethod.latin.uix.utils.LiveTextRecovery
+import org.futo.inputmethod.latin.uix.utils.TextContext
 import org.futo.voiceinput.shared.LiveTranscriptionSettings
 import org.futo.inputmethod.latin.uix.VoiceEditTracker
 import org.futo.inputmethod.latin.uix.ENABLE_SOUND
@@ -127,6 +132,12 @@ class VoiceInputPersistentState(val manager: KeyboardManagerForAction) : Persist
     }
 }
 
+/** Some apps empty the field only once their server has the message, seconds after the press. */
+private const val SLOW_SEND_MS = 3000L
+
+/** From a finger touching Send to the app having read the field. */
+private const val TAP_MS = 250L
+
 private class VoiceInputActionWindow(
     val manager: KeyboardManagerForAction, val state: VoiceInputPersistentState,
     val model: ModelLoader, val locales: List<Locale>
@@ -141,11 +152,13 @@ private class VoiceInputActionWindow(
     private var liveDisplay = ""
 
     // Live pieces already had the fixes applied, in loadSettings.
-    private fun sanitizeForInput(text: String): String =
-        ModelOutputSanitizer.sanitize(
+    private fun sanitizeForInput(text: String): String {
+        if (liveFull.isEmpty()) startContext = manager.readField(Constants.VOICE_INPUT_CONTEXT_SIZE)
+        return ModelOutputSanitizer.sanitize(
             if (liveTyping) text else VoiceEditTracker.applyFixes(context, text, spokenPunctuationOnly),
             startContext, spokenPunctuationOnly, alreadyConverted = liveTyping,
             isOrdinaryWord = manager::isUsuallyLowercase)
+    }
 
     private fun loadSettings(): RecognizerViewSettings {
         val enableSound = context.getSetting(ENABLE_SOUND)
@@ -242,26 +255,99 @@ private class VoiceInputActionWindow(
 
     private var inputTransaction = manager.createInputTransaction()
 
-    // From when voice input opened: taking the field back must not change it.
-    private val startContext = inputTransaction.textContext
+    // From before the first words were written: taking the field back must not change it.
+    private var startContext = inputTransaction.textContext
 
     private var liveShown = ""
     private var liveLeftInField = ""
 
+    /** All that was said and shown up to now, and the part of it the user has sent. */
+    private var liveFull = ""
+    private var liveSent = ""
+
+    private var lastShownAt = 0L
+    private var lastTouchOutside: Long? = null
+
+    /** What an app that empties the field late has sent: [liveFull] from when Send was pressed. */
+    private var liveAtTouch: String? = null
+
+    private var touchJob: Job? = null
+    init {
+        manager.setTouchOutsideListener {
+            lastTouchOutside = SystemClock.uptimeMillis()
+            liveAtTouch = null
+            touchJob?.cancel()
+            touchJob = manager.getLifecycleScope().launch(Dispatchers.Main) {
+                delay(TAP_MS)
+                liveAtTouch = liveFull
+                // The field may be emptied, or its replacement arrive, only after a while.
+                while (SystemClock.uptimeMillis() - (lastTouchOutside ?: 0) < SLOW_SEND_MS) {
+                    settleIfSent()
+                    delay(TAP_MS)
+                }
+            }
+        }
+    }
+
+    /** Some editors never say what they hold, and must not be taken for emptied ones. */
+    private var seenInField = false
+
+    /**
+     * An app empties the field when the user presses its Send, and what was sent must not be typed
+     * again. Without a recent touch, the app lost the text by itself and it is written again.
+     * True when all that was shown has been sent.
+     */
+    private fun noticeEmptiedField(): Boolean {
+        if (liveShown.isBlank() || !seenInField) return false
+        val field = manager.readField(liveShown.length + 1)
+        if (field.beforeCursor?.isBlank() != true || field.afterCursor?.isBlank() != true) return false
+        val touchedAt = lastTouchOutside
+        val isSend = touchedAt != null && touchedAt >= lastShownAt - SLOW_SEND_MS
+        if (isSend) liveSent = liveAtTouch ?: liveFull
+        liveShown = ""
+        liveLeftInField = ""
+        inputTransaction.startOver()
+        return isSend && liveSent == liveFull
+    }
+
+    /** Not for when new words have arrived: their audio would count as sent too. */
+    private fun settleIfSent() {
+        if (noticeEmptiedField()) recognizerView.value?.settleShownText()
+    }
+
     /** Takes the field back first if the app restarted it; see [LiveTextRecovery]. */
-    private fun writeLive(fullText: String, final: Boolean) {
+    private fun writeLive(fullText: String, final: Boolean): String {
+        noticeEmptiedField()
+        val message = LiveTextRecovery.afterSend(liveSent, fullText)
         if (!inputTransaction.isActive) {
             val newTransaction = try { manager.createInputTransaction() } catch (e: Exception) { null }
             if (newTransaction != null) {
                 inputTransaction = newTransaction
-                liveLeftInField = LiveTextRecovery.leftInField(
-                    newTransaction.textContext.beforeCursor?.toString() ?: "", liveShown)
+                liveLeftInField = findLeftInField()
             }
         }
-        val toWrite = LiveTextRecovery.remainder(liveLeftInField, fullText)
-        if (final) inputTransaction.commit(toWrite) else inputTransaction.updatePartial(toWrite)
-        liveShown = fullText
+        val toWrite = LiveTextRecovery.remainder(liveLeftInField, message)
+        if (final) {
+            inputTransaction.commit(toWrite)
+        } else if (inputTransaction.updatePartial(toWrite)) {
+            liveShown = message
+            liveFull = fullText
+            lastShownAt = SystemClock.uptimeMillis()
+            seenInField = manager.readField(message.length + 1).beforeCursor?.isNotBlank() == true
+        }
+        return message
     }
+
+    private fun findLeftInField(): String {
+        if (!seenInField) return liveShown
+        val field = manager.readField(liveShown.length + Constants.EDITOR_CONTENTS_CACHE_SIZE)
+        return LiveTextRecovery.leftInField(
+            field.beforeCursor?.toString() ?: "", field.afterCursor?.toString() ?: "", liveShown)
+    }
+
+    /** Late words are safe to add only right after the shown ones. */
+    private fun cursorFollowsShownText(): Boolean = liveShown.isBlank() || seenInField &&
+        manager.readField(liveShown.length + 1).beforeCursor?.trimEnd()?.endsWith(liveShown.trimEnd()) == true
 
     @Composable
     private fun ModelDownloader(modelException: ModelDoesNotExistException) {
@@ -296,11 +382,26 @@ private class VoiceInputActionWindow(
         }
     }
 
+    private var closed = false
+    private var finalWritten = false
+    private var typesLate = false
     override fun close(): CloseResult {
+        manager.setTouchOutsideListener(null)
+        touchJob?.cancel()
+        settleIfSent()
         inputTransaction.cancel()
         runBlocking { initJob.cancelAndJoin() }
+
+        closed = true
+
+        if (liveTyping && !finalWritten && cursorFollowsShownText()) {
+            typesLate = true
+            inputTransaction = manager.createLateInputTransaction()
+            liveLeftInField = liveShown
+            if (recognizerView.value?.finishAfterClosing() == true) return CloseResult.Default
+        }
+
         recognizerView.value?.cancel()
-        state.modelManager.cancelAll()
         return CloseResult.Default
     }
 
@@ -336,13 +437,18 @@ private class VoiceInputActionWindow(
         wasFinished = true
 
         manager.getLifecycleScope().launch(Dispatchers.Main) {
+            if (closed && !typesLate) return@launch
             // A blank final pass must not take back what was shown.
             val text = if (liveTyping && result.isBlank() && liveDisplay.isNotBlank()) liveDisplay else result
             val sanitized = sanitizeForInput(text)
-            if (liveTyping) writeLive(sanitized, final = true) else inputTransaction.commit(sanitized)
+            val typed = writeLive(sanitized, final = true)
+            finalWritten = true
+            if (closed) return@launch
             inputTransaction.learningContext?.let {
-                VoiceEditTracker.onVoiceTyped(context, manager.getLifecycleScope(), sanitized,
-                    before = it.beforeCursor?.toString() ?: "", after = it.afterCursor?.toString() ?: "")
+                // A sent message left the field empty around the next one.
+                val around = if (liveSent.isEmpty()) it else TextContext("", "")
+                VoiceEditTracker.onVoiceTyped(context, manager.getLifecycleScope(), typed,
+                    before = around.beforeCursor?.toString() ?: "", after = around.afterCursor?.toString() ?: "")
             }
             manager.announce(result)
             manager.closeActionWindow()
@@ -352,7 +458,8 @@ private class VoiceInputActionWindow(
     override fun partialResult(result: String) {
         if (liveTyping) return
         manager.getLifecycleScope().launch(Dispatchers.Main) {
-            inputTransaction.updatePartial(sanitizeForInput(result))
+            if (wasFinished || closed) return@launch
+            writeLive(sanitizeForInput(result), final = false)
         }
     }
 
@@ -360,6 +467,7 @@ private class VoiceInputActionWindow(
         manager.getLifecycleScope().launch(Dispatchers.Main) {
             if (wasFinished) return@launch
             liveDisplay = display
+            if (closed) return@launch
             writeLive(sanitizeForInput(display), final = false)
         }
     }

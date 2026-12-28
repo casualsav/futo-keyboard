@@ -40,9 +40,14 @@ interface ActionInputTransaction {
 
     /** Null unless learning from voice edits is on. */
     val learningContext: TextContext? get() = null
-    fun updatePartial(text: String)
+
+    /** False when nothing was shown, as in number fields. */
+    fun updatePartial(text: String): Boolean
     fun commit(text: String)
     fun cancel()
+
+    /** Leaves the field as it is, and writes what comes next as new text at the cursor. */
+    fun startOver() {}
 
     /** False once the keyboard's hold on the text field has ended; writes then do nothing. */
     val isActive: Boolean get() = true
@@ -63,6 +68,18 @@ interface KeyboardManagerForAction {
     fun getLifecycleScope(): LifecycleCoroutineScope
 
     fun createInputTransaction(): ActionInputTransaction
+
+    /**
+     * For text that is ready only after the action window has closed. Its commit does nothing if the
+     * field is gone or has changed since.
+     */
+    fun createLateInputTransaction(): ActionInputTransaction
+
+    /** Up to [chars] characters on each side of the cursor; null for a side that can't be read. */
+    fun readField(chars: Int): TextContext
+
+    /** [listener] hears each touch outside the keyboard, until this is called with null. */
+    fun setTouchOutsideListener(listener: (() -> Unit)?)
 
     fun typeText(v: String)
     fun typeTextSurroundedByWhitespace(v: String)

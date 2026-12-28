@@ -23,13 +23,18 @@ class ActionInputTransactionIME(val helper: IMEHelper) : IMEInterface, ActionInp
         inputClass == EditorInfo.TYPE_CLASS_TEXT
     }
 
+    private val target = helper.getCurrentInputConnection()
+
+    /** False once the app has restarted the field; what is written here then goes nowhere. */
+    fun isConnected(): Boolean = helper.getCurrentInputConnection() === target
+
     val ic = if(helper.context.getSetting(VoiceInputAlternativeIC) && SupportsNonComposing && useComposingMode) {
         InputConnectionInternalComposingWrapper(
             helper.context.getSetting(VoiceInputAlternativeICComposing),
             true,
-            helper.getCurrentInputConnection())
+            target)
     } else {
-        helper.getCurrentInputConnection()
+        target
     }
 
     override fun onCreate() {}
@@ -86,8 +91,8 @@ class ActionInputTransactionIME(val helper: IMEHelper) : IMEInterface, ActionInp
     private var isFinished = false
     override val isActive: Boolean get() = !isFinished
     private var partialText = ""
-    override fun updatePartial(text: String) {
-        if (isFinished || !useComposingMode) return
+    override fun updatePartial(text: String): Boolean {
+        if (isFinished || !useComposingMode) return false
         helper.requestCursorUpdate()
         partialText = text
         ic?.setComposingText(
@@ -96,6 +101,12 @@ class ActionInputTransactionIME(val helper: IMEHelper) : IMEInterface, ActionInp
         )
 
         (ic as? InputConnectionInternalComposingWrapper)?.send()
+        return true
+    }
+
+    override fun startOver() {
+        partialText = ""
+        ic?.finishComposingText()
     }
 
     override fun commit(text: String) {
