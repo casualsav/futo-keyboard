@@ -10,13 +10,16 @@ import org.futo.inputmethod.latin.VoiceInputAlternativeIC
 import org.futo.inputmethod.latin.VoiceInputAlternativeICComposing
 import org.futo.inputmethod.latin.common.Constants
 import org.futo.inputmethod.latin.common.InputPointers
+import org.futo.inputmethod.latin.settings.Settings
 import org.futo.inputmethod.latin.uix.ActionInputTransaction
 import org.futo.inputmethod.latin.uix.VoiceEditTracker
 import org.futo.inputmethod.latin.uix.getSetting
 import org.futo.inputmethod.latin.uix.utils.TextContext
+import org.futo.inputmethod.latin.utils.CapsModeUtils
 import org.futo.inputmethod.v2keyboard.KeyboardLayoutSetV2
 
-class ActionInputTransactionIME(val helper: IMEHelper) : IMEInterface, ActionInputTransaction {
+/** [typingIme] is the one that types once this has ended. */
+class ActionInputTransactionIME(val helper: IMEHelper, private val typingIme: IMEInterface) : IMEInterface, ActionInputTransaction {
     val useComposingMode = run {
         val inputType = helper.getCurrentEditorInfo()?.inputType ?: 0
         val inputClass = inputType and EditorInfo.TYPE_MASK_CLASS
@@ -58,8 +61,30 @@ class ActionInputTransactionIME(val helper: IMEHelper) : IMEInterface, ActionInp
         }
     }
 
-    override fun isGestureHandlingAvailable(): Boolean = false
-    override fun onEvent(event: Event) {}
+    override fun isGestureHandlingAvailable(): Boolean = typingIme.isGestureHandlingAvailable()
+    override fun getStateHint(imeHint: String?) = typingIme.getStateHint(imeHint)
+
+    private fun endsInWord(): Boolean = partialText.isNotEmpty() && !partialText.last().isWhitespace()
+
+    /** For the word that would be typed after the shown ones. */
+    override fun getCurrentAutoCapsState(): Int {
+        if (!Settings.getInstance().current.mAutoCap) return Constants.TextUtils.CAP_MODE_OFF
+        val inputType = helper.getCurrentEditorInfo()?.inputType ?: return Constants.TextUtils.CAP_MODE_OFF
+        val before = ic?.getTextBeforeCursor(Constants.VOICE_INPUT_CONTEXT_SIZE, 0)
+            ?: return Constants.TextUtils.CAP_MODE_OFF
+        return CapsModeUtils.getCapsMode(
+            before, inputType, Settings.getInstance().current.mSpacingAndPunctuations, endsInWord())
+    }
+
+    /** Typing ends this before it gets here, so only the keys that run an action are left. */
+    override fun onEvent(event: Event) {
+        when (val code = event.mKeyCode) {
+            in Constants.CODE_ACTION_0..Constants.CODE_ACTION_MAX ->
+                helper.triggerAction(code - Constants.CODE_ACTION_0, false)
+            in Constants.CODE_ALT_ACTION_0..Constants.CODE_ALT_ACTION_MAX ->
+                helper.triggerAction(code - Constants.CODE_ALT_ACTION_0, true)
+        }
+    }
     override fun onStartBatchInput() {}
     override fun onUpdateBatchInput(batchPointers: InputPointers?) {}
     override fun onEndBatchInput(batchPointers: InputPointers?) {}
@@ -101,12 +126,18 @@ class ActionInputTransactionIME(val helper: IMEHelper) : IMEInterface, ActionInp
         )
 
         (ic as? InputConnectionInternalComposingWrapper)?.send()
+        helper.keyboardSwitcher.requestUpdatingShiftState(getCurrentAutoCapsState())
         return true
     }
 
-    override fun startOver() {
-        partialText = ""
+    override fun leave() {
+        if (isFinished) return
+        helper.requestCursorUpdate()
+        isFinished = true
         ic?.finishComposingText()
+        target?.finishComposingText()
+        helper.endInputTransaction(this)
+        if (endsInWord()) typingIme.onWordsBeforeCursor()
     }
 
     override fun commit(text: String) {

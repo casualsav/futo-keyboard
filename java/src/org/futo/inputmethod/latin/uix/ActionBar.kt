@@ -1030,6 +1030,50 @@ fun ActionWindowBar(
     }
 }
 
+/** For a window that [ActionWindow.replacesActionBar]. */
+@Composable
+fun ActionBarWindow(
+    window: ActionWindow,
+    words: SuggestedWords?,
+    suggestionStripListener: SuggestionStripViewListener,
+    keyboardManagerForAction: KeyboardManagerForAction,
+    onBack: () -> Unit
+) {
+    val view = LocalView.current
+    Column(Modifier.height(ActionBarHeight)) {
+        ActionSep()
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1.0f), color = actionBarColor()
+        ) {
+            Row(Modifier.safeKeyboardPadding()) {
+                IconButton(onClick = onBack, modifier = Modifier.width(42.dp).fillMaxHeight()) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.arrow_left_26),
+                        contentDescription = stringResource(R.string.keyboard_actionbar_return_from_action_window_talkback)
+                    )
+                }
+
+                if (words != null && !words.isEmpty && window.showsSuggestions) {
+                    SuggestionItems(
+                        words,
+                        onClick = {
+                            suggestionStripListener.pickSuggestionManually(words.getInfo(it))
+                            keyboardManagerForAction.performHapticAndAudioFeedback(Constants.CODE_TAB, view)
+                        },
+                        onLongClick = { suggestionStripListener.requestForgetWord(words.getInfo(it)) })
+                } else {
+                    window.WindowTitleBar(this)
+                }
+
+                window.WindowContents(keyboardShown = true)
+            }
+        }
+        ActionSep(true)
+    }
+}
+
 @Composable
 private fun CloseActionWindowButton(onClose: () -> Unit) {
     val color = LocalKeyboardScheme.current.primary

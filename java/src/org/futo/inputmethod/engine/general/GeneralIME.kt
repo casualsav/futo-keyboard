@@ -263,6 +263,11 @@ class GeneralIME(val helper: IMEHelper) : IMEInterface, WordLearner, SuggestionS
         cancelSync()
     }
 
+    override fun onWordsBeforeCursor() {
+        inputLogic.startNextWordWithSpace(settings.current)
+        helper.keyboardSwitcher.requestUpdatingShiftState(inputLogic.getCurrentAutoCapsState(settings.current))
+    }
+
     var dictSyncJob: Job? = null
     private fun delayedSync() {
         if (!context.isDirectBootUnlocked) return

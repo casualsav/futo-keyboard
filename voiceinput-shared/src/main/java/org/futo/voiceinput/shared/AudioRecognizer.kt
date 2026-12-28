@@ -454,7 +454,7 @@ class AudioRecognizer(
         var heardRealAudio = false
         var chunksSinceSilencingCheck = 0
         // Not 0 when the user switched to another mic while dictating.
-        val startPosition = floatSamples.position()
+        var startPosition = floatSamples.position()
 
         fun takeIn(n: Int) {
             var hadVoice = vad == null
@@ -516,6 +516,12 @@ class AudioRecognizer(
                     }
                 }
                 continue
+            }
+
+            if (keepListeningAsked) {
+                keepListeningAsked = false
+                framesSinceVoice = 0
+                startPosition = floatSamples.position()
             }
 
             val isRunningOutOfSpace = !hasRoomFor(nRead.coerceAtLeast(1600))
@@ -781,6 +787,13 @@ class AudioRecognizer(
         override fun updateStatus(state: InferenceState) {}
         override fun languageDetected(language: Language) {}
         override fun partialResult(string: String) {}
+    }
+
+    @Volatile private var keepListeningAsked = false
+
+    /** Starts the auto-stop countdown over, for while the user is busy with the keys. */
+    fun keepListening() {
+        keepListeningAsked = true
     }
 
     @Volatile private var settleAsked = false

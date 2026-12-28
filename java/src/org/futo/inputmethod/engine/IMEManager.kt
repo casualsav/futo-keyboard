@@ -115,6 +115,14 @@ class IMEManager(
         }
     }
 
+    /** Hears of each input from the user's fingers before it types. */
+    var typingListener: (() -> Unit)? = null
+
+    fun getActiveIMEForTyping(settingsValues: SettingsValues): IMEInterface {
+        typingListener?.invoke()
+        return getActiveIME(settingsValues)
+    }
+
     private var created = false
     fun onCreate() {
         created = true
@@ -187,7 +195,7 @@ class IMEManager(
         }
 
         val existingIme = getActiveIME(settings.current)
-        val ime = ActionInputTransactionIME(helper)
+        val ime = ActionInputTransactionIME(helper, existingIme)
         currentActionInputTransactionIME = ime
 
         var selectionUpdated = false
