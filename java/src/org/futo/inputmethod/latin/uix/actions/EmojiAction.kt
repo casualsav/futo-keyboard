@@ -235,18 +235,16 @@ class EmojiGridAdapter(
     private val onSelectSkinTone: (PopupInfo) -> Unit,
     private val emojiCellWidth: Int,
     private val contentColor: Color,
-    private val rippleColor: Color,
     private val emojiTypeface: Typeface?,
     var wideCellWidth: Float
 ) : ListAdapter<EmojiViewItem, RecyclerView.ViewHolder>(EmojiViewItemDiffCallback) {
 
     class EmojiViewHolder(
         context: Context,
-        rippleColor: Int,
         emojiTypeface: Typeface?,
         width: Int,
         height: Int
-    ) : RecyclerView.ViewHolder(EmojiView(context, rippleColor, emojiTypeface)) {
+    ) : RecyclerView.ViewHolder(EmojiView(context, emojiTypeface)) {
         private val emojiView: EmojiView = (itemView as EmojiView).apply {
             layoutParams = ViewGroup.LayoutParams(width, height)
             isClickable = true
@@ -296,7 +294,7 @@ class EmojiGridAdapter(
     @UiThread
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
         return when (viewType) {
-            VIEW_EMOJI -> EmojiViewHolder(parent.context, width = emojiCellWidth, height = emojiCellWidth, rippleColor = rippleColor.toArgb(), emojiTypeface = emojiTypeface)
+            VIEW_EMOJI -> EmojiViewHolder(parent.context, width = emojiCellWidth, height = emojiCellWidth, emojiTypeface = emojiTypeface)
             VIEW_CATEGORY -> CategoryViewHolder(LayoutInflater.from(parent.context).inflate(R.layout.emoji_category, parent, false))
             else -> throw RuntimeException("Unknown viewType $viewType")
         }
@@ -394,7 +392,6 @@ fun Emojis(
 
     var wideEmojiWidth by remember { mutableIntStateOf(100) }
     val emojiTypeface = LocalCompatEmojiTypeface.current
-    val rippleColor = LocalKeyboardScheme.current.keyboardContainerPressed
     val emojiAdapter = remember {
         EmojiGridAdapter(
             onClick = onClick,
@@ -405,8 +402,7 @@ fun Emojis(
             emojiCellWidth = emojiWidth,
             contentColor = color,
             wideCellWidth = wideEmojiWidth / 100.0f,
-            emojiTypeface = emojiTypeface,
-            rippleColor = rippleColor
+            emojiTypeface = emojiTypeface
         )
     }
 

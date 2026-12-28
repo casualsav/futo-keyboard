@@ -20,7 +20,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
-import androidx.compose.ui.res.booleanResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -95,14 +94,11 @@ fun Context.openURI(uri: String, newTask: Boolean = false) {
     }
 }
 
+// The releases that install over this app. "Latest" on GitHub is never one of them, as they are pre-releases.
+private const val RELEASES_URL = "https://github.com/casualsav/futo-keyboard/releases?q=live&expanded=true"
+
 fun Context.openManualUpdateCheck() {
-    openURI("https://keyboard.futo.tech/manual_update?version=${BuildConfig.VERSION_CODE}&build=${BuildConfig.FLAVOR}".let {
-        if(BuildConfig.BRANCH != "master") {
-            it + "&branch=${BuildConfig.BRANCH}&name=${BuildConfig.VERSION_NAME}"
-        } else {
-            it
-        }
-    }, newTask = true)
+    openURI(RELEASES_URL, newTask = true)
 }
 
 @Composable
@@ -159,18 +155,14 @@ fun ConditionalMigrateUpdateNotice() {
 
             ParagraphText(stringResource(R.string.manual_update_notice_paragraph_1))
 
-            if(booleanResource(R.bool.use_dev_styling)) {
-                ParagraphText(stringResource(R.string.manual_update_notice_dev_paragraph))
-            } else {
-                ParagraphText(stringResource(R.string.manual_update_notice_paragraph_2))
-            }
+            ParagraphText(stringResource(R.string.manual_update_notice_releases_paragraph))
 
             Row(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(modifier = Modifier.weight(1.0f)) {
                     Button(onClick = {
-                        context.openURI("https://keyboard.futo.tech/#downloads")
+                        context.openManualUpdateCheck()
                     }, modifier = Modifier.align(Alignment.Center)) {
                         Text(stringResource(R.string.manual_update_notice_visit_site_button))
                     }

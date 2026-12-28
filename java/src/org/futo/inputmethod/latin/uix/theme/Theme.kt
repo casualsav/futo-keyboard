@@ -7,6 +7,8 @@ import android.text.TextPaint
 import android.view.View
 import android.view.Window
 import androidx.annotation.ColorInt
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -82,6 +84,7 @@ fun emojiNeedsCompat(emoji: String, compatTypeface: Typeface?): Boolean =
 fun emojiShouldShow(emoji: String, compatTypeface: Typeface?): Boolean =
     compatCache.getOrPut(emoji) { putCompatCache(emoji, compatTypeface) } != 2
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UixThemeWrapper(colorScheme: KeyboardColorScheme, content: @Composable () -> Unit) {
     val context = LocalContext.current
@@ -90,7 +93,9 @@ fun UixThemeWrapper(colorScheme: KeyboardColorScheme, content: @Composable () ->
     CompositionLocalProvider(
         LocalKeyboardScheme provides colorScheme,
         LocalCompatEmojiFamily provides emojiFamily,
-        LocalCompatEmojiTypeface provides emojiTypeface
+        LocalCompatEmojiTypeface provides emojiTypeface,
+        // Null draws no ripple, so nothing is shaded while it is pressed.
+        LocalRippleConfiguration provides null
     ) {
         MaterialTheme(
             colorScheme = colorScheme.base,
