@@ -43,7 +43,6 @@ import org.futo.inputmethod.latin.uix.theme.emojiNeedsCompat
 
 class EmojiView @JvmOverloads constructor(
     context: Context,
-    rippleColor: Int,
     val emojiTypeface: Typeface?,
     attrs: AttributeSet? = null,
 ) :
@@ -54,8 +53,6 @@ class EmojiView @JvmOverloads constructor(
     }
 
     init {
-        background = AppCompatResources.getDrawable(context, R.drawable.ripple_emoji_view)
-        background.setTint(rippleColor)
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }
 
