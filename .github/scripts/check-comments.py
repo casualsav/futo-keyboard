@@ -11,7 +11,7 @@ import re
 import subprocess
 import sys
 
-UPSTREAM = "7d61ab4132cfcbb7aa713190d934f0125dc38b03"
+UPSTREAM = "0e0389a7959de1de8ab21baf5bd316be4d8c3056"
 KINDS = {
     "//": ("kt", "java", "gradle", "cpp", "c", "h"),
     "#": ("py", "yml", "txt", "sh"),

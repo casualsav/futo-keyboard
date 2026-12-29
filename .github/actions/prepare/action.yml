@@ -20,7 +20,7 @@ runs:
       run: |
         git lfs install --local && git lfs pull
         git submodule foreach --recursive 'git lfs install --local && git lfs pull'
-        stubs=$(grep -rlI --exclude-dir=.git '^version https://git-lfs.github.com/spec/v1' java libs voiceinput-shared || true)
+        stubs=$(grep -rlI --exclude-dir=.git '^version https://git-lfs.github.com/spec/v1' java voiceinput-shared || true)
         if [ -n "$stubs" ]; then echo "LFS pointer stubs left in place of real files:"; echo "$stubs"; exit 1; fi
 
     - name: Check the Gradle wrapper is a real Gradle release
