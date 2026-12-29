@@ -33,7 +33,7 @@ object ModelOutputSanitizer {
     private val beforeEndsPunctRegex = Regex(""".*([.:?!]|\.["”)\]]+)$""")
     private val opensWithBracketRegex = Regex("""^["(\[]+\p{Ll}""")
     private val closesFirstRegex = Regex("""^["”)\]]+(?=[\s.,;:!?]|$)""")
-    private val endsInOpeningQuoteRegex = Regex("""(^|[\s(\[])"$""")
+    private val endsInOpeningQuoteRegex = Regex("""(?<![\p{L}\p{N}.,!?;)\]])"$""")
     private val endsInJoiningHyphenRegex = Regex("""[\p{L}\p{N}]-$""")
 
     @JvmStatic

@@ -58,6 +58,8 @@ class ModelOutputSanitizerTest {
     fun wordsAfterAClosedQuoteGetASpace() {
         assertEquals(" and left", fit("And left", "ng\""))
         assertEquals("I am", fit("I am", "d \""))
+        assertEquals("I am", fit("I am", "e=\""))
+        assertEquals("I am", fit("I am", "d—\""))
         assertEquals(" Then he left", fit("Then he left", "o.\""))
     }
 }

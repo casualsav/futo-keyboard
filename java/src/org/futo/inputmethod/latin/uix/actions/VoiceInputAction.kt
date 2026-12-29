@@ -386,22 +386,24 @@ private class VoiceInputActionWindow(
             }
         }
         // Words left as plain text can't be taken back, so "scratch that" works on those after them.
-        val toWrite = if (liveLeftInField.isNotEmpty() && spokenPunctuationOnly &&
-            SpokenPunctuation.takesBack(LiveTextRecovery.newWords(settled, said, null))) {
+        val keepsLeftText = liveLeftInField.isNotEmpty() && spokenPunctuationOnly &&
+            SpokenPunctuation.takesBack(LiveTextRecovery.newWords(settled, said, null))
+        val toWrite = if (keepsLeftText) {
             messageAfter(saidAndLeft, said, inputTransaction.textContext)
         } else {
             LiveTextRecovery.remainder(liveLeftInField, message)
         }
+        val shown = if (keepsLeftText) liveLeftInField + toWrite else message
         if (final) {
             inputTransaction.commit(toWrite)
         } else if (inputTransaction.updatePartial(toWrite)) {
-            liveShown = message
+            liveShown = shown
             saidAndShown = said
             typedLast = false
             lastShownAt = SystemClock.uptimeMillis()
-            seenInField = manager.readField(message.length + 1).beforeCursor?.isNotBlank() == true
+            seenInField = manager.readField(shown.length + 1).beforeCursor?.isNotBlank() == true
         }
-        return message
+        return shown
     }
 
     private fun messageAfter(settled: String, said: String, around: TextContext): String = sanitizeForInput(

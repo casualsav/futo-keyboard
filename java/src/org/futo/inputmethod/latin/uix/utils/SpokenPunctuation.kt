@@ -108,7 +108,7 @@ object SpokenPunctuation {
         "trial", "grace", "waiting", "billing", "notice", "cooling", "probation", "probationary", "free",
     )
 
-    /** Unlike "this" or "her", none of these can be the last word before a dash or a quote. */
+    /** Unlike "this" or "her", none of these can be the last word before a dash, quote or bracket. */
     private val DETERMINERS = setOf("a", "an", "the", "each", "every", "my", "your", "our", "their")
 
     private val WORD_BEFORE_DASH = DETERMINERS + setOf("to", "i'll", "we'll", "gonna", "gotta", "must", "quick", "mad", "door")
@@ -125,8 +125,7 @@ object SpokenPunctuation {
     private fun isUsedAsAWord(words: String, mark: String, text: String, range: IntRange): Boolean {
         val before = wordBefore(text, range)
         return when (mark) {
-            "”", ")", "]" -> words == "unquote" && before == "quote"
-            "“", "(", "[" -> before in DETERMINERS
+            "“", "(", "[", "”", ")", "]" -> before in DETERMINERS || words == "unquote" && before == "quote"
             "–" -> before in WORD_BEFORE_DASH || wordAfter(text, range) in WORD_AFTER_DASH
             else -> before in WORD_BEFORE_A_NOUN || wordAfter(text, range) == "of"
         }

@@ -119,6 +119,8 @@ class SpokenPunctuationTest {
     fun aQuoteThatIsNeverClosedStaysAWord() {
         assertEquals("I got a quote from the plumber", typed("I got a quote from the plumber."))
         assertEquals("He asked for a quote and said \"no\"", typed("He asked for a quote and said quote no unquote."))
+        assertEquals("She is a close parent", typed("She is a close parent."))
+        assertEquals("Look at the end bracket", typed("Look at the end bracket."))
         assertEquals("The quote unquote healthy option", typed("The quote unquote healthy option."))
     }
 
