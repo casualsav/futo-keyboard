@@ -9,9 +9,12 @@ object VoiceGlossary {
     /** 224 minus room for "(Glossary: " and ")" and some estimation slack. */
     const val TOKEN_BUDGET = 190
 
-    /** Hinted so that "comma" isn't heard as "Kama". */
+    /**
+     * Hinted so that "comma" isn't heard as "Kama". Whisper hears "dash", "open quote" and "scratch
+     * that" without a hint, and it can write a hinted word that nobody said.
+     */
     val SPOKEN_PUNCTUATION_WORDS =
-        listOf("new paragraph", "new line", "exclamation point", "question mark", "colon", "period", "comma")
+        listOf("unquote", "hyphen", "new paragraph", "new line", "exclamation point", "question mark", "colon", "period", "comma")
 
     /** Whisper averages about four characters a token on English and fewer on names; this assumes three. */
     fun estimateTokens(word: String): Int = 1 + (word.length + 2) / 3
