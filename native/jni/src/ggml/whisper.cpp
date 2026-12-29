@@ -5815,6 +5815,23 @@ int whisper_full_with_state(
 
             //WHISPER_PRINT_DEBUG("prompt_init.size() = %d, prompt.size() = %d, result_len = %d, seek_delta = %d\n", prompt_init.size(), prompt.size(), result_len, seek_delta);
 
+            // From silence Whisper makes up " you", ending two seconds in. Following that timestamp
+            // costs a pass for every two seconds of silence, so go on from where this window ends.
+            // Speech that begins in a window's last seconds can be missed, so read those again.
+            if (!params.no_timestamps) {
+                std::string words;
+                for (const auto & token : tokens_cur) {
+                    if (token.id < whisper_token_eot(ctx)) {
+                        words += whisper_token_to_str(ctx, token.id);
+                    }
+                }
+                if (words == " you") {
+                    const int window = 100*WHISPER_CHUNK_SIZE;
+                    seek = seek + window >= seek_end ? seek_end : seek + window - 500;
+                    continue;
+                }
+            }
+
             // update prompt_past
             prompt_past.clear();
             if (prompt.front() == whisper_token_prev(ctx)) {

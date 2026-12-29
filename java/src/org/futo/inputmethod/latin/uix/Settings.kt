@@ -89,6 +89,16 @@ private object DefaultDataStore : DataStore<Preferences> {
     }
 }
 
+/**
+ * DataStore finishes a write on the thread that asked for it, and does one write at a time. A write
+ * asked for on the main thread would hold up the next one for good when [setSettingBlocking] blocks
+ * that thread, so every write is done on another thread.
+ */
+internal class OffMainThreadWrites(private val store: DataStore<Preferences>) : DataStore<Preferences> by store {
+    override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences =
+        withContext(Dispatchers.IO) { store.updateData(transform) }
+}
+
 // Set and used after first unlock (direct boot)
 private var unlockedDataStore: DataStore<Preferences>? = null
 
@@ -162,7 +172,7 @@ fun forceUnlockDatastore(context: Context): DataStore<Preferences>? {
 
     return unlockedDataStore ?: dataStoreCreationMutex.withTryLock {
         unlockedDataStore ?: run {
-            val newDataStore = PreferenceDataStoreFactory.create(
+            val newDataStore = OffMainThreadWrites(PreferenceDataStoreFactory.create(
                 corruptionHandler = ReplaceFileCorruptionHandler {
                     Log.e(
                         "SettingsBackup",
@@ -182,7 +192,7 @@ fun forceUnlockDatastore(context: Context): DataStore<Preferences>? {
                 scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
             ) {
                 context.getPreferencesDataStoreFile()
-            }
+            })
 
             writeDatastoreBackup(context, newDataStore)
             unlockedDataStore = newDataStore
