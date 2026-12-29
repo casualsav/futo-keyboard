@@ -15,7 +15,7 @@ class VoiceEnergyTest {
         val e = VoiceEnergy()
         assertEquals(0, feed(e, 0.001f, 30))
         // Soft speech, well under the 0.01 level the recognizer uses for "has talked".
-        assertEquals(20, feed(e, 0.006f, 20))
+        assertEquals(18, feed(e, 0.006f, 20))
     }
 
     @Test
@@ -26,16 +26,35 @@ class VoiceEnergyTest {
         feed(e, 0.02f, 600)
         assertFalse(e.isVoiceRms(0.02f))
         // Speech over the fan still stands out.
+        feed(e, 0.09f, 2)
         assertTrue(e.isVoiceRms(0.09f))
     }
 
     @Test
-    fun aQuietFrameLowersTheBackgroundAtOnce() {
+    fun aClickNowAndThenIsNotVoice() {
         val e = VoiceEnergy()
-        feed(e, 0.02f, 5)
-        e.isVoiceRms(0.002f)
-        assertEquals(0.002f, e.background, 1e-6f)
-        assertTrue(e.isVoiceRms(0.01f))
+        feed(e, 0.001f, 30)
+        repeat(20) {
+            assertEquals(0, feed(e, 0.03f, 1))
+            assertEquals(0, feed(e, 0.001f, 40))
+        }
+    }
+
+    @Test
+    fun noiseIsNotVoiceAfterTheNoiseFilterDipsForAMoment() {
+        val e = VoiceEnergy()
+        feed(e, 0.01f, 30)
+        repeat(20) {
+            assertEquals(0, feed(e, 0.0002f, 2))
+            assertEquals(0, feed(e, 0.01f, 60))
+        }
+    }
+
+    @Test
+    fun silentBuffersWhileTheMicWarmsUpAreNotTheBackground() {
+        val e = VoiceEnergy()
+        feed(e, 0f, 20)
+        assertEquals(0, feed(e, 0.01f, 60))
     }
 
     @Test
