@@ -37,4 +37,29 @@ class ModelOutputSanitizerTest {
         assertEquals("\nSee you", fit("\nSee you", "Thanks."))
         assertEquals("Thanks.\n", fit("Thanks.\n", ""))
     }
+
+    @Test
+    fun resumingWithAClosingMarkOrHyphenAddsNoSpace() {
+        assertEquals("\" and left", fit("\" and left", "leaving"))
+        assertEquals(") and left", fit(") and left", "leaving"))
+        assertEquals("-known", fit("-known", "well"))
+        assertEquals(" \"hello\"", fit("\"hello\"", "said"))
+        assertEquals("known", fit("known", "well-"))
+        assertEquals(" -5 degrees", fit("-5 degrees", "it's"))
+    }
+
+    @Test
+    fun aQuoteThatStartsTheTextStartsWithACapital() {
+        assertEquals("\"See you soon\" he wrote", fit("\"see you soon\" he wrote", ""))
+        assertEquals(" \"see you soon\"", fit("\"see you soon\"", "ote"))
+    }
+
+    @Test
+    fun wordsAfterAClosedQuoteGetASpace() {
+        assertEquals(" and left", fit("And left", "ng\""))
+        assertEquals("I am", fit("I am", "d \""))
+        assertEquals("I am", fit("I am", "e=\""))
+        assertEquals("I am", fit("I am", "d—\""))
+        assertEquals(" Then he left", fit("Then he left", "o.\""))
+    }
 }

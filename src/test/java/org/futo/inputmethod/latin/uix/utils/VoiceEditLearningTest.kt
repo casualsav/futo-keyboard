@@ -234,4 +234,10 @@ class VoiceEditLearningTest {
         repeat(2) { book.learn(outcome("open for you please now", "open FUTO please now")!!) }
         assertEquals("the FUTO keyboard", book.apply("the for you keyboard"))
     }
+
+    @Test
+    fun aFixCanTeachHowASpokenCommandIsMisheard() {
+        val fixes = MyFixes(listOf(MyFixes.Fix(MyFixes.normalizeCorrection("hyphen"), listOf("hifen"))))
+        assertEquals("well-known", SpokenPunctuation.apply(fixes.apply("well hifen known", spokenPunctuation = true)))
+    }
 }

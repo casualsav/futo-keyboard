@@ -64,6 +64,7 @@ import org.futo.inputmethod.latin.uix.getSetting
 import org.futo.inputmethod.latin.uix.setSetting
 import org.futo.inputmethod.latin.uix.settings.SettingsActivity
 import org.futo.inputmethod.latin.uix.utils.ModelOutputSanitizer
+import org.futo.inputmethod.latin.uix.utils.TextContext
 import org.futo.inputmethod.latin.uix.utils.VoiceGlossary
 import org.futo.inputmethod.latin.xlm.UserDictionaryObserver
 import org.futo.inputmethod.updates.openURI
@@ -161,10 +162,10 @@ private class VoiceInputActionWindow(
     private var liveDisplay = ""
 
     // Live pieces already had the fixes applied, in loadSettings.
-    private fun sanitizeForInput(text: String): String {
+    private fun sanitizeForInput(text: String, around: TextContext): String {
         return ModelOutputSanitizer.sanitize(
             if (liveTyping) text else VoiceEditTracker.applyFixes(context, text, spokenPunctuationOnly),
-            startContext, spokenPunctuationOnly, alreadyConverted = liveTyping,
+            around, spokenPunctuationOnly, alreadyConverted = liveTyping,
             isOrdinaryWord = manager::isUsuallyLowercase)
     }
 
@@ -269,6 +270,9 @@ private class VoiceInputActionWindow(
     private var liveShown = ""
     private var liveLeftInField = ""
 
+    /** [saidAndShown] from when [liveLeftInField] was found. */
+    private var saidAndLeft = ""
+
     /** All that was said up to what the field shows, as it came from the recognizer. */
     private var saidAndShown = ""
 
@@ -368,8 +372,7 @@ private class VoiceInputActionWindow(
             startContext = if (closed) inputTransaction.textContext
                 else manager.readField(Constants.VOICE_INPUT_CONTEXT_SIZE)
         }
-        val message = sanitizeForInput(
-            LiveTextRecovery.newWords(settled, said, startContext.beforeCursor?.toString()))
+        val message = messageAfter(settled, said, startContext)
         if (message.isEmpty() && liveShown.isEmpty()) {
             if (final) letGoOfField()
             return ""
@@ -379,20 +382,32 @@ private class VoiceInputActionWindow(
             if (newTransaction != null) {
                 inputTransaction = newTransaction
                 liveLeftInField = findLeftInField()
+                saidAndLeft = saidAndShown
             }
         }
-        val toWrite = LiveTextRecovery.remainder(liveLeftInField, message)
+        // Words left as plain text can't be taken back, so "scratch that" works on those after them.
+        val keepsLeftText = liveLeftInField.isNotEmpty() && spokenPunctuationOnly &&
+            SpokenPunctuation.takesBack(LiveTextRecovery.newWords(settled, said, null))
+        val toWrite = if (keepsLeftText) {
+            messageAfter(saidAndLeft, said, inputTransaction.textContext)
+        } else {
+            LiveTextRecovery.remainder(liveLeftInField, message)
+        }
+        val shown = if (keepsLeftText) liveLeftInField + toWrite else message
         if (final) {
             inputTransaction.commit(toWrite)
         } else if (inputTransaction.updatePartial(toWrite)) {
-            liveShown = message
+            liveShown = shown
             saidAndShown = said
             typedLast = false
             lastShownAt = SystemClock.uptimeMillis()
-            seenInField = manager.readField(message.length + 1).beforeCursor?.isNotBlank() == true
+            seenInField = manager.readField(shown.length + 1).beforeCursor?.isNotBlank() == true
         }
-        return message
+        return shown
     }
+
+    private fun messageAfter(settled: String, said: String, around: TextContext): String = sanitizeForInput(
+        LiveTextRecovery.newWords(settled, said, around.beforeCursor?.toString()), around)
 
     private fun findLeftInField(): String {
         if (!seenInField) return liveShown
@@ -463,6 +478,7 @@ private class VoiceInputActionWindow(
                 typesLate = true
                 inputTransaction = late
                 liveLeftInField = liveShown
+                saidAndLeft = saidAndShown
                 if (recognizerView.value?.finishAfterClosing() == true) return CloseResult.Default
                 if (hasWordsToShow && hasLeftField) writeLive(liveDisplay, final = true)
             }
@@ -514,7 +530,7 @@ private class VoiceInputActionWindow(
             finalWritten = true
             if (closed) return@launch
             if (typed.isNotEmpty()) followEdits(typed)
-            manager.announce(result)
+            manager.announce(typed.trim())
             manager.closeActionWindow()
         }
     }

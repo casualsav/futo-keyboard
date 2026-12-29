@@ -30,7 +30,11 @@ object ModelOutputSanitizer {
         return this.isNotEmpty() && this.first().isWhitespace()
     }
 
-    private val beforeEndsPunctRegex = Regex(".*[.:?!]$")
+    private val beforeEndsPunctRegex = Regex(""".*([.:?!]|\.["”)\]]+)$""")
+    private val opensWithBracketRegex = Regex("""^["(\[]+\p{Ll}""")
+    private val closesFirstRegex = Regex("""^["”)\]]+(?=[\s.,;:!?]|$)""")
+    private val endsInOpeningQuoteRegex = Regex("""(?<![\p{L}\p{N}.,!?;)\]])"$""")
+    private val endsInJoiningHyphenRegex = Regex("""[\p{L}\p{N}]-$""")
 
     @JvmStatic
     @JvmOverloads
@@ -42,7 +46,12 @@ object ModelOutputSanitizer {
         alreadyConverted: Boolean = false,
         isOrdinaryWord: (String) -> Boolean? = { null }
     ): String {
-        val text = if (spokenPunctuationOnly && !alreadyConverted) SpokenPunctuation.apply(result) else result
+        val text = if (spokenPunctuationOnly) {
+            SpokenPunctuation.finish(
+                if (alreadyConverted) result else SpokenPunctuation.apply(result), isOrdinaryWord)
+        } else {
+            result
+        }
         if (textContext == null) {
             return text
         }
@@ -98,15 +107,20 @@ object ModelOutputSanitizer {
                 isAcronym -> trimmed
                 else -> trimmed.replaceFirstChar { it.lowercase(locale) }
             }
+        } else if (spokenPunctuationOnly) {
+            trimmed = opensWithBracketRegex.replace(trimmed) { it.value.uppercase(locale) }
         }
 
         // Leading and trailing spaces
-        val startsWithMark = spokenPunctuationOnly && (trimmed.first().isPunctuation() || trimmed.first() == '\n')
+        val startsWithMark = spokenPunctuationOnly && (trimmed.first().isPunctuation() || trimmed.first() == '\n' ||
+                trimmed.first() == '-' && trimmed.getOrNull(1)?.isDigit() != true ||
+                closesFirstRegex.containsMatchIn(trimmed))
         val needsLeadingSpace = before.isNotEmpty() && !before.endsWithWhitespaceOrNewline() &&
                 !startsWithMark &&
                 !before.last().isOpeningBracket() &&
                 before.last() != '—' &&
-                before.last() != '"' &&
+                !endsInOpeningQuoteRegex.containsMatchIn(before) &&
+                !endsInJoiningHyphenRegex.containsMatchIn(before) &&
                 before.last() != '*'
         val needsTrailingSpace = after.isNotEmpty() &&
                 !trimmed.endsWithWhitespaceOrNewline() &&

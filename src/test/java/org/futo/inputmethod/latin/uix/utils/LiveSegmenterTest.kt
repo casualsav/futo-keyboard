@@ -228,4 +228,23 @@ class LiveSegmenterTest {
         assertTrue(isBlankResult("[BLANK_AUDIO]"))
         assertFalse(isBlankResult("You"))
     }
+
+    @Test
+    fun scratchThatReachesBackIntoAnEarlierPiece() {
+        val s = spoken()
+        s.onPiece("I can come Tuesday period")
+        s.onPiece("Scratch that")
+        assertEquals("", SpokenPunctuation.finish(s.display()))
+        s.onPiece("Scratch that I can come Wednesday period")
+        assertEquals("I can come Wednesday.", SpokenPunctuation.finish(s.committed))
+    }
+
+    @Test
+    fun aQuoteOpenedBeforeAPauseClosesInALaterPiece() {
+        val s = spoken()
+        s.onPiece("He said quote I'm leaving comma")
+        s.onPiece("Unquote")
+        s.onPiece("Unquote and walked out", final = true)
+        assertEquals("He said \"I'm leaving,\" and walked out", SpokenPunctuation.finish(s.committed))
+    }
 }
